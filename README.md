@@ -27,6 +27,17 @@ Without a login, no credentials are sent. No device settings are ever changed, a
 - macOS 14 Sonoma or later (Apple silicon or Intel)
 - Xcode 15+ / Swift 5.10+ to build
 
+## Install
+
+1. Download `AxisDiscovery-<version>-Universal.zip` from [Releases](https://github.com/Mo3he/Axis_Discovery_Mac/releases), unzip it and move **Axis Discovery.app** to `/Applications`.
+2. The release isn't notarized, so the first time you open it macOS will say it can't verify the developer. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Alternatively, run:
+
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/Axis Discovery.app"
+   ```
+
+3. Allow **Local Network** access when prompted.
+
 ## Build
 
 ```sh

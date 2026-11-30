@@ -30,13 +30,7 @@ Without a login, no credentials are sent. No device settings are ever changed, a
 ## Install
 
 1. Download `AxisDiscovery-<version>-Universal.zip` from [Releases](https://github.com/Mo3he/Axis_Discovery_Mac/releases), unzip it and move **Axis Discovery.app** to `/Applications`.
-2. The release isn't notarized, so the first time you open it macOS will say it can't verify the developer. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Alternatively, run:
-
-   ```sh
-   xattr -dr com.apple.quarantine "/Applications/Axis Discovery.app"
-   ```
-
-3. Allow **Local Network** access when prompted.
+2. Allow **Local Network** access when prompted.
 
 ## Build
 
@@ -45,10 +39,13 @@ Without a login, no credentials are sent. No device settings are ever changed, a
 open "build/Axis Discovery.app"
 ```
 
-The build is ad-hoc signed by default. To sign for distribution:
+The build is ad-hoc signed by default. To sign and notarize for distribution:
 
 ```sh
-SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./build.sh 1.0.0 1
+# one-time: store notarization credentials (app-specific password from appleid.apple.com)
+xcrun notarytool store-credentials notary --apple-id you@example.com --team-id TEAMID
+
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=notary ./build.sh
 ```
 
 Run the tests with `swift test`. To regenerate the icon after editing `scripts/make-icon.swift`, run `swift scripts/make-icon.swift`.

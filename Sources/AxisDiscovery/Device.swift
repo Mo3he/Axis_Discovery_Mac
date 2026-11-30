@@ -1,0 +1,109 @@
+import Foundation
+
+enum DiscoverySource: String, CaseIterable, Comparable {
+    case bonjour = "Bonjour"
+    case ssdp = "SSDP"
+    case onvif = "ONVIF"
+    case vapix = "VAPIX"
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
+    }
+}
+
+struct Device: Identifiable, Hashable {
+    var id: String { ip }
+
+    var ip: String
+    var name: String = ""
+    var model: String = ""
+    var deviceType: String = ""
+    var serial: String = ""
+    var firmware: String = ""
+    var manufacturer: String = ""
+    var httpPort: Int?
+    var httpsPort: Int?
+    var sources: Set<DiscoverySource> = []
+    var lastSeen: Date = .now
+
+    var isAxis: Bool {
+        let haystack = "\(manufacturer) \(name) \(model)".lowercased()
+        return haystack.contains("axis")
+    }
+
+    /// Axis serial numbers are the device's MAC address.
+    var mac: String {
+        let hex = serial.uppercased().filter(\.isHexDigit)
+        guard hex.count == 12, serial.count == 12 else { return "" }
+        var parts: [String] = []
+        var idx = hex.startIndex
+        while idx < hex.endIndex {
+            let next = hex.index(idx, offsetBy: 2)
+            parts.append(String(hex[idx..<next]))
+            idx = next
+        }
+        return parts.joined(separator: ":")
+    }
+
+    var sourceText: String {
+        sources.sorted().map(\.rawValue).joined(separator: ", ")
+    }
+
+    /// Numeric key so 10.0.0.9 sorts before 10.0.0.10.
+    var ipSortKey: UInt32 {
+        ip.split(separator: ".").compactMap { UInt32($0) }.reduce(0) { ($0 << 8) | $1 }
+    }
+
+    var webURL: URL? {
+        if let p = httpsPort, httpPort == nil {
+            return URL(string: p == 443 ? "https://\(ip)" : "https://\(ip):\(p)")
+        }
+        if let p = httpPort, p != 80 {
+            return URL(string: "http://\(ip):\(p)")
+        }
+        return URL(string: "http://\(ip)")
+    }
+
+    var rtspURL: URL? { URL(string: "rtsp://\(ip)/axis-media/media.amp") }
+    var sshURL: URL? { URL(string: "ssh://root@\(ip)") }
+
+    var tabSeparated: String {
+        [name, ip, model, deviceType, serial, mac, firmware, sourceText].joined(separator: "\t")
+    }
+
+    /// Fill in empty fields from another sighting of the same IP.
+    mutating func merge(_ other: Device) {
+        func fill(_ kp: WritableKeyPath<Device, String>) {
+            if self[keyPath: kp].isEmpty { self[keyPath: kp] = other[keyPath: kp] }
+        }
+        fill(\.name); fill(\.model); fill(\.deviceType); fill(\.serial)
+        fill(\.firmware); fill(\.manufacturer)
+        httpPort = httpPort ?? other.httpPort
+        httpsPort = httpsPort ?? other.httpsPort
+        sources.formUnion(other.sources)
+        lastSeen = max(lastSeen, other.lastSeen)
+    }
+
+    /// Authoritative data (VAPIX) overwrites what discovery protocols guessed.
+    mutating func apply(_ info: VAPIXInfo) {
+        if !info.model.isEmpty { model = info.model }
+        if !info.deviceType.isEmpty { deviceType = info.deviceType }
+        if !info.serial.isEmpty { serial = info.serial }
+        if !info.firmware.isEmpty { firmware = info.firmware }
+        if !info.brand.isEmpty { manufacturer = info.brand }
+        if name.isEmpty { name = info.fullName }
+        sources.insert(.vapix)
+    }
+}
+
+/// Parses Bonjour-style Axis names: "AXIS P3245-LVE - ACCC8E123456".
+func parseAxisServiceName(_ name: String) -> (model: String, serial: String) {
+    let parts = name.components(separatedBy: " - ")
+    guard parts.count >= 2, let last = parts.last?.trimmingCharacters(in: .whitespaces),
+          last.count == 12, last.allSatisfy(\.isHexDigit) else {
+        return ("", "")
+    }
+    let model = parts.dropLast().joined(separator: " - ")
+        .replacingOccurrences(of: "AXIS ", with: "", options: [.anchored, .caseInsensitive])
+    return (model, last.uppercased())
+}

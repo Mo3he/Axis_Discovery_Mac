@@ -1,0 +1,298 @@
+import AppKit
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(DiscoveryEngine.self) private var engine
+    @AppStorage("appearance") private var appearance: AppAppearance = .system
+    @AppStorage("autoRefresh") private var autoRefresh: AutoRefresh = .s30
+    @AppStorage("axisOnly") private var axisOnly = true
+    @SceneStorage("columns") private var columns = TableColumnCustomization<Device>()
+
+    @State private var search = ""
+    @State private var selection = Set<Device.ID>()
+    @State private var sortOrder = [KeyPathComparator(\Device.ipSortKey)]
+
+    private var visibleDevices: [Device] {
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return engine.deviceList
+            .filter { !axisOnly || $0.isAxis }
+            .filter { device in
+                query.isEmpty || [device.name, device.ip, device.model, device.deviceType,
+                                  device.serial, device.mac, device.firmware]
+                    .contains { $0.lowercased().contains(query) }
+            }
+            .sorted(using: sortOrder)
+    }
+
+    var body: some View {
+        let rows = visibleDevices
+        Table(rows, selection: $selection, sortOrder: $sortOrder, columnCustomization: $columns) {
+            TableColumn("Name", value: \.name) { device in
+                Value(device.name)
+            }
+            .width(min: 140, ideal: 220)
+            .customizationID("name")
+
+            TableColumn("IP Address", value: \.ipSortKey) { device in
+                IPLink(device: device)
+            }
+            .width(min: 100, ideal: 120)
+            .customizationID("ip")
+
+            TableColumn("Model", value: \.model) { device in
+                Value(device.model)
+            }
+            .width(min: 80, ideal: 130)
+            .customizationID("model")
+
+            TableColumn("Type", value: \.deviceType) { device in
+                Value(device.deviceType)
+            }
+            .width(min: 80, ideal: 130)
+            .customizationID("type")
+
+            TableColumn("Serial", value: \.serial) { device in
+                Value(device.serial, monospaced: true)
+            }
+            .width(min: 90, ideal: 120)
+            .customizationID("serial")
+
+            TableColumn("MAC Address", value: \.mac) { device in
+                Value(device.mac, monospaced: true)
+            }
+            .width(min: 110, ideal: 140)
+            .customizationID("mac")
+
+            TableColumn("Firmware", value: \.firmware) { device in
+                Value(device.firmware, monospaced: true)
+            }
+            .width(min: 70, ideal: 90)
+            .customizationID("firmware")
+
+            TableColumn("Found via", value: \.sourceText) { device in
+                SourceBadges(sources: device.sources)
+            }
+            .width(min: 90, ideal: 170)
+            .customizationID("source")
+        }
+        .contextMenu(forSelectionType: Device.ID.self) { ids in
+            contextMenu(for: devices(for: ids))
+        } primaryAction: { ids in
+            devices(for: ids).compactMap(\.webURL).forEach { NSWorkspace.shared.open($0) }
+        }
+        .overlay { emptyState(rowCount: rows.count) }
+        .searchable(text: $search, placement: .toolbar, prompt: "Name, IP, model, serial, MAC")
+        .safeAreaInset(edge: .bottom, spacing: 0) { statusBar(count: rows.count) }
+        .toolbar { toolbar }
+        .navigationTitle("Axis Discovery")
+        .task(id: autoRefresh) { await refreshLoop() }
+        .onCopyCommand {
+            let text = devices(for: selection).map(\.tabSeparated).joined(separator: "\n")
+            return [NSItemProvider(object: text as NSString)]
+        }
+    }
+
+    // MARK: - Pieces
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                Task { await engine.scan(forceEnrich: true) }
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .help("Scan the network now (⌘R)")
+            .disabled(engine.isScanning)
+
+            Toggle(isOn: $axisOnly) {
+                Label("Axis only", systemImage: "line.3.horizontal.decrease.circle")
+            }
+            .help(axisOnly ? "Showing Axis devices only" : "Showing all discovered devices")
+
+            Menu {
+                Picker("Auto-refresh", selection: $autoRefresh) {
+                    ForEach(AutoRefresh.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("Auto-refresh", systemImage: autoRefresh == .off ? "timer" : "arrow.triangle.2.circlepath")
+            }
+            .help("Auto-refresh: \(autoRefresh.title)")
+
+            Menu {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(AppAppearance.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("Appearance", systemImage: appearance.symbol)
+            }
+            .help("Appearance: \(appearance.title)")
+            .onChange(of: appearance) { _, new in new.apply() }
+        }
+    }
+
+    @ViewBuilder
+    private func contextMenu(for devices: [Device]) -> some View {
+        if let device = devices.first, devices.count == 1 {
+            Button("Open in Browser") { open(device.webURL) }
+            Button("Open HTTPS in Browser") { open(URL(string: "https://\(device.ip)")) }
+            Divider()
+            Button("Open Live Stream (RTSP)") { open(device.rtspURL) }
+            Button("SSH as root") { open(device.sshURL) }
+            Divider()
+            Button("Copy IP Address") { copy(device.ip) }
+            Button("Copy Serial Number") { copy(device.serial) }.disabled(device.serial.isEmpty)
+            Button("Copy MAC Address") { copy(device.mac) }.disabled(device.mac.isEmpty)
+            Button("Copy Row") { copy(device.tabSeparated) }
+        } else if !devices.isEmpty {
+            Button("Open \(devices.count) Devices in Browser") { devices.forEach { open($0.webURL) } }
+            Divider()
+            Button("Copy IP Addresses") { copy(devices.map(\.ip).joined(separator: "\n")) }
+            Button("Copy Rows") { copy(devices.map(\.tabSeparated).joined(separator: "\n")) }
+        }
+    }
+
+    @ViewBuilder
+    private func emptyState(rowCount: Int) -> some View {
+        if rowCount == 0 {
+            if engine.isScanning {
+                ProgressView("Scanning the local network…")
+            } else if !search.isEmpty {
+                ContentUnavailableView.search(text: search)
+            } else {
+                ContentUnavailableView {
+                    Label("No Devices Found", systemImage: "video.slash")
+                } description: {
+                    Text("Check that this Mac is on the same network and that Local Network access is allowed in System Settings → Privacy & Security.")
+                } actions: {
+                    Button("Scan Again") { Task { await engine.scan(forceEnrich: true) } }
+                }
+            }
+        }
+    }
+
+    private func statusBar(count: Int) -> some View {
+        HStack(spacing: 8) {
+            if engine.isScanning {
+                ProgressView().controlSize(.small)
+                Text("Scanning…")
+            } else {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                if let last = engine.lastScan {
+                    Text("Last scan \(last.formatted(date: .omitted, time: .standard))")
+                }
+            }
+            Spacer()
+            if autoRefresh != .off {
+                Text("Auto-refresh: \(autoRefresh.title.lowercased())")
+                    .foregroundStyle(.secondary)
+            }
+            Text("\(count) device\(count == 1 ? "" : "s")")
+                .monospacedDigit()
+        }
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    // MARK: - Actions
+
+    private func refreshLoop() async {
+        if engine.lastScan == nil { await engine.scan() }
+        guard autoRefresh != .off else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(autoRefresh.rawValue))
+            if Task.isCancelled { break }
+            await engine.scan()
+        }
+    }
+
+    private func devices(for ids: Set<Device.ID>) -> [Device] {
+        visibleDevices.filter { ids.contains($0.id) }
+    }
+
+    private func open(_ url: URL?) {
+        if let url { NSWorkspace.shared.open(url) }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+// MARK: - Cells
+
+private struct Value: View {
+    let text: String
+    let monospaced: Bool
+
+    init(_ text: String, monospaced: Bool = false) {
+        self.text = text
+        self.monospaced = monospaced
+    }
+
+    var body: some View {
+        if text.isEmpty {
+            Text("—").foregroundStyle(.tertiary)
+        } else {
+            Text(text)
+                .fontDesign(monospaced ? .monospaced : .default)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(text)
+        }
+    }
+}
+
+private struct IPLink: View {
+    let device: Device
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            if let url = device.webURL { NSWorkspace.shared.open(url) }
+        } label: {
+            Text(device.ip)
+                .fontDesign(.monospaced)
+                .underline(hovering)
+                .foregroundStyle(.link)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hovering = inside
+            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .help("Open \(device.webURL?.absoluteString ?? device.ip) in your browser")
+    }
+}
+
+private struct SourceBadges: View {
+    let sources: Set<DiscoverySource>
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(sources.sorted(), id: \.self) { source in
+                Text(source.rawValue)
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(color(for: source).opacity(0.18), in: Capsule())
+                    .foregroundStyle(color(for: source))
+            }
+        }
+    }
+
+    private func color(for source: DiscoverySource) -> Color {
+        switch source {
+        case .bonjour: .blue
+        case .ssdp: .purple
+        case .onvif: .orange
+        case .vapix: .green
+        }
+    }
+}

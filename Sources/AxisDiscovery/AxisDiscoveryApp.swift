@@ -1,0 +1,105 @@
+import AppKit
+import SwiftUI
+
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon"
+        }
+    }
+
+    @MainActor func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+enum AutoRefresh: Int, CaseIterable, Identifiable {
+    case off = 0, s15 = 15, s30 = 30, m1 = 60, m5 = 300
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .s15: "Every 15 seconds"
+        case .s30: "Every 30 seconds"
+        case .m1: "Every minute"
+        case .m5: "Every 5 minutes"
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Needed when launched via `swift run` (no bundle): become a regular foreground app.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        let stored = UserDefaults.standard.string(forKey: "appearance") ?? AppAppearance.system.rawValue
+        (AppAppearance(rawValue: stored) ?? .system).apply()
+    }
+}
+
+@main
+struct AxisDiscoveryApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var engine = DiscoveryEngine()
+
+    var body: some Scene {
+        Window("Axis Discovery", id: "main") {
+            ContentView()
+                .environment(engine)
+                .frame(minWidth: 760, minHeight: 360)
+        }
+        .defaultSize(width: 1100, height: 560)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Refresh") { Task { await engine.scan(forceEnrich: true) } }
+                    .keyboardShortcut("r", modifiers: .command)
+            }
+        }
+
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage("appearance") private var appearance: AppAppearance = .system
+    @AppStorage("autoRefresh") private var autoRefresh: AutoRefresh = .s30
+    @AppStorage("axisOnly") private var axisOnly = true
+
+    var body: some View {
+        Form {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Picker("Auto-refresh", selection: $autoRefresh) {
+                ForEach(AutoRefresh.allCases) { Text($0.title).tag($0) }
+            }
+            Toggle("Show only Axis devices", isOn: $axisOnly)
+        }
+        .formStyle(.grouped)
+        .frame(width: 380)
+        .onChange(of: appearance) { _, new in new.apply() }
+    }
+}

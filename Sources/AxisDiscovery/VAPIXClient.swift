@@ -56,23 +56,49 @@ enum VAPIXClient {
         return await perform(request, credentials, parse: parse)
     }
 
+    /// One group per request: some Axis switches fail Digest auth when the URI contains a comma.
     private static func paramProperties(_ base: URL, _ credentials: Credentials?) async -> VAPIXResult {
-        var components = URLComponents(url: base.appendingPathComponent("axis-cgi/param.cgi"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [
-            URLQueryItem(name: "action", value: "list"),
-            URLQueryItem(name: "group", value: "root.Brand,root.Properties.Firmware,root.Properties.System"),
-        ]
-        let request = URLRequest(url: components.url!, timeoutInterval: 4)
-        return await perform(request, credentials, parse: parseParams)
+        var combined = Data()
+        var unauthorized = false
+        for group in ["root.Brand", "root.Properties"] {
+            var components = URLComponents(url: base.appendingPathComponent("axis-cgi/param.cgi"), resolvingAgainstBaseURL: false)!
+            components.queryItems = [URLQueryItem(name: "action", value: "list"), URLQueryItem(name: "group", value: group)]
+            switch await fetch(URLRequest(url: components.url!, timeoutInterval: 4), credentials) {
+            case .success(let data): combined.append(data); combined.append(0x0A)
+            case .unauthorized: unauthorized = true
+            case .failed: break
+            }
+        }
+        if let info = parseParams(combined) { return .info(info) }
+        return unauthorized ? .unauthorized : .unavailable
     }
 
     private static func perform(_ request: URLRequest, _ credentials: Credentials?, parse: (Data) -> VAPIXInfo?) async -> VAPIXResult {
+        switch await fetch(request, credentials) {
+        case .success(let data): return parse(data).map(VAPIXResult.info) ?? .unavailable
+        case .unauthorized: return .unauthorized
+        case .failed: return .unavailable
+        }
+    }
+
+    private enum FetchResult {
+        case success(Data)
+        case unauthorized
+        case failed
+    }
+
+    private static func fetch(_ request: URLRequest, _ credentials: Credentials?) async -> FetchResult {
         let delegate = credentials.map(AuthDelegate.init)
-        guard let (data, response) = try? await LocalHTTP.session.data(for: request, delegate: delegate),
-              let http = response as? HTTPURLResponse else { return .unavailable }
-        if http.statusCode == 401 || http.statusCode == 403 { return .unauthorized }
-        guard http.statusCode == 200, let info = parse(data) else { return .unavailable }
-        return .info(info)
+        do {
+            let (data, response) = try await LocalHTTP.session.data(for: request, delegate: delegate)
+            guard let http = response as? HTTPURLResponse else { return .failed }
+            if http.statusCode == 401 || http.statusCode == 403 { return .unauthorized }
+            return http.statusCode == 200 ? .success(data) : .failed
+        } catch let error as URLError where error.code == .userCancelledAuthentication || error.code == .userAuthenticationRequired {
+            return .unauthorized
+        } catch {
+            return .failed
+        }
     }
 
     static func parse(_ data: Data) -> VAPIXInfo? {

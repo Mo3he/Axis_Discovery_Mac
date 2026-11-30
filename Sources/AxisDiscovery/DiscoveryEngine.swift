@@ -63,8 +63,11 @@ final class DiscoveryEngine {
         if var existing = devices[device.ip] {
             existing.merge(device)
             // Bonjour carries the user-assigned name and TXT model, which beat SSDP/ONVIF defaults.
+            // Devices may advertise both a custom and a default "AXIS <model> - <serial>" name; keep the custom one.
             if device.sources.contains(.bonjour) {
-                if !device.name.isEmpty { existing.name = device.name }
+                let incomingIsDefault = device.name.lowercased().hasPrefix("axis ")
+                let existingIsCustom = !existing.name.isEmpty && !existing.name.lowercased().hasPrefix("axis ")
+                if !device.name.isEmpty, !(incomingIsDefault && existingIsCustom) { existing.name = device.name }
                 if !device.model.isEmpty, !existing.sources.contains(.vapix) { existing.model = device.model }
             }
             devices[device.ip] = existing

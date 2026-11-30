@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a universal (arm64 + x86_64) "Axis Discovery.app" into ./build and zips it.
+# Builds a universal (arm64 + x86_64) "Axis Discovery.app" into ./build and packages it as a DMG.
 #
 # Usage: ./build.sh [version] [build-number]
 #   SIGN_IDENTITY="Developer ID Application: ..." ./build.sh   # sign for distribution
@@ -35,19 +35,43 @@ else
 fi
 codesign --verify --strict "$APP"
 
-ZIP="build/AxisDiscovery-$VERSION-$BUILD-Universal.zip"
-rm -f "$ZIP"
-
-# Notarize when a notarytool keychain profile is given (requires a Developer ID signature).
+DMG="build/AxisDiscovery-$VERSION.dmg"
+NOTARIZE=false
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   [[ "$SIGN_IDENTITY" == Developer\ ID\ Application* ]] || { echo "NOTARY_PROFILE needs a Developer ID Application SIGN_IDENTITY" >&2; exit 1; }
-  echo "==> Notarizing (profile: $NOTARY_PROFILE)"
-  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-  xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
-  xcrun stapler staple "$APP"
-  spctl --assess --type execute --verbose "$APP"
-  rm -f "$ZIP"
+  NOTARIZE=true
 fi
 
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-echo "==> Done: $APP"
+notarize() {
+  echo "==> Notarizing $1 (profile: $NOTARY_PROFILE)"
+  xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait
+}
+
+# Staple the app itself so it still verifies offline after being copied out of the DMG.
+if $NOTARIZE; then
+  ZIP="build/notarize-tmp.zip"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+  notarize "$ZIP"
+  rm -f "$ZIP"
+  xcrun stapler staple "$APP"
+fi
+
+echo "==> Creating $DMG"
+STAGE="build/dmg-stage"
+rm -rf "$STAGE" "$DMG"
+mkdir -p "$STAGE"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -quiet -volname "Axis Discovery" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+rm -rf "$STAGE"
+
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+  codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+fi
+if $NOTARIZE; then
+  notarize "$DMG"
+  xcrun stapler staple "$DMG"
+  spctl --assess --type open --context context:primary-signature --verbose "$DMG"
+fi
+
+echo "==> Done: $DMG"

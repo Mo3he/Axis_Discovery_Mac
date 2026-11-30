@@ -29,13 +29,13 @@ Without a login, no credentials are sent. No device settings are ever changed, a
 
 ## Install
 
-1. Download `AxisDiscovery-<version>-Universal.zip` from [Releases](https://github.com/Mo3he/Axis_Discovery_Mac/releases), unzip it and move **Axis Discovery.app** to `/Applications`.
+1. Download `AxisDiscovery-<version>.dmg` from [Releases](https://github.com/Mo3he/Axis_Discovery_Mac/releases), open it and drag **Axis Discovery** into Applications.
 2. Allow **Local Network** access when prompted.
 
 ## Build
 
 ```sh
-./build.sh              # → build/Axis Discovery.app + build/AxisDiscovery-<ver>-<build>-Universal.zip
+./build.sh              # → build/Axis Discovery.app + build/AxisDiscovery-<ver>.dmg
 open "build/Axis Discovery.app"
 ```
 

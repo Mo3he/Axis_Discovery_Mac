@@ -61,13 +61,11 @@ final class DiscoveryEngine {
         var device = incoming
         device.lastSeen = .now
         if var existing = devices[device.ip] {
-            // Re-sightings refresh discovery data but keep VAPIX-verified fields.
-            if existing.sources.contains(.vapix) {
-                existing.merge(device)
-            } else {
-                device.merge(existing)
-                device.sources.formUnion(existing.sources)
-                existing = device
+            existing.merge(device)
+            // Bonjour carries the user-assigned name and TXT model, which beat SSDP/ONVIF defaults.
+            if device.sources.contains(.bonjour) {
+                if !device.name.isEmpty { existing.name = device.name }
+                if !device.model.isEmpty, !existing.sources.contains(.vapix) { existing.model = device.model }
             }
             devices[device.ip] = existing
         } else {
@@ -82,13 +80,40 @@ final class DiscoveryEngine {
         guard device.isAxis || device.manufacturer.isEmpty else { return }
         enriching.insert(ip)
         Task {
-            let info = await VAPIXClient.basicDeviceInfo(for: device)
+            var result = await VAPIXClient.deviceInfo(for: device)
+            var state: AuthState = .anonymous
+            if case .unauthorized = result {
+                state = .needsLogin
+                if let creds = CredentialStore.credentials(for: devices[ip] ?? device) {
+                    result = await VAPIXClient.deviceInfo(for: device, credentials: creds)
+                    switch result {
+                    case .info: state = .authenticated
+                    case .unauthorized: state = .loginFailed
+                    case .unavailable: state = .needsLogin
+                    }
+                }
+            }
             enriching.remove(ip)
             enriched.insert(ip)
-            if let info, var current = devices[ip] {
+            guard var current = devices[ip] else { return }
+            if case .info(let info) = result {
                 current.apply(info)
-                devices[ip] = current
+                current.authState = state
+            } else if state != .anonymous {
+                current.authState = state
             }
+            devices[ip] = current
+        }
+    }
+
+    /// Re-query devices after credentials change (all locked ones, or a specific device).
+    func retryLogin(for ips: Set<String>? = nil) {
+        let targets = ips ?? Set(devices.values
+            .filter { [.needsLogin, .loginFailed].contains($0.authState) }
+            .map(\.ip))
+        for ip in targets {
+            enriched.remove(ip)
+            enrichIfNeeded(ip)
         }
     }
 }

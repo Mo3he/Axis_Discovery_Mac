@@ -45,8 +45,17 @@ final class BonjourScanner: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
 
         if let txtData = sender.txtRecordData() {
             let txt = NetService.dictionary(fromTXTRecord: txtData)
-            if let mac = txt["macaddress"].flatMap({ String(data: $0, encoding: .utf8) }), device.serial.isEmpty {
+                .compactMapValues { String(data: $0, encoding: .utf8)?.trimmingCharacters(in: .whitespaces) }
+            if let mac = txt["macaddress"], device.serial.isEmpty {
                 device.serial = mac.uppercased().filter(\.isHexDigit)
+            }
+            // e.g. model="AXIS T8524", deviceDescr="AXIS T8524 Network Switch"
+            if let model = txt["model"], !model.isEmpty {
+                device.model = model.replacingOccurrences(of: "AXIS ", with: "", options: [.anchored, .caseInsensitive])
+                device.manufacturer = "AXIS"
+                if let descr = txt["deviceDescr"], descr.hasPrefix(model) {
+                    device.deviceType = descr.dropFirst(model.count).trimmingCharacters(in: .whitespaces)
+                }
             }
         }
         if sender.type.hasPrefix("_vapix-https") { device.httpsPort = sender.port }

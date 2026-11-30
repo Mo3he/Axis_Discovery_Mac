@@ -9,31 +9,70 @@ struct VAPIXInfo {
     var firmware = ""
 }
 
-/// Anonymous VAPIX basic device info (no credentials, read-only).
-enum VAPIXClient {
-    static func basicDeviceInfo(for device: Device) async -> VAPIXInfo? {
-        var candidates: [URL] = []
-        if let p = device.httpsPort { candidates.append(URL(string: "https://\(device.ip):\(p)")!) }
-        if let p = device.httpPort { candidates.append(URL(string: "http://\(device.ip):\(p)")!) }
-        if device.httpPort == nil { candidates.append(URL(string: "http://\(device.ip)")!) }
-        if device.httpsPort == nil { candidates.append(URL(string: "https://\(device.ip)")!) }
+enum VAPIXResult {
+    case info(VAPIXInfo)
+    case unauthorized
+    case unavailable
+}
 
-        for base in candidates {
-            if let info = await request(base.appendingPathComponent("axis-cgi/basicdeviceinfo.cgi")) {
-                return info
+/// Read-only VAPIX device info. Tries anonymously first; with credentials it falls back to
+/// param.cgi for devices (e.g. switches) that lack basicdeviceinfo.cgi.
+enum VAPIXClient {
+    static func deviceInfo(for device: Device, credentials: Credentials? = nil) async -> VAPIXResult {
+        var sawUnauthorized = false
+        for base in baseURLs(for: device) {
+            switch await basicDeviceInfo(base, credentials) {
+            case .info(let info): return .info(info)
+            case .unauthorized: sawUnauthorized = true
+            case .unavailable: break
             }
+            if credentials != nil {
+                switch await paramProperties(base, credentials) {
+                case .info(let info): return .info(info)
+                case .unauthorized: sawUnauthorized = true
+                case .unavailable: break
+                }
+            }
+            if sawUnauthorized { break } // Reachable on this scheme; no point trying the other.
         }
-        return nil
+        return sawUnauthorized ? .unauthorized : .unavailable
     }
 
-    private static func request(_ url: URL) async -> VAPIXInfo? {
-        var request = URLRequest(url: url, timeoutInterval: 3)
+    private static func baseURLs(for device: Device) -> [URL] {
+        var urls: [URL] = []
+        if let p = device.httpsPort { urls.append(URL(string: "https://\(device.ip):\(p)")!) }
+        if let p = device.httpPort { urls.append(URL(string: "http://\(device.ip):\(p)")!) }
+        if device.httpPort == nil { urls.append(URL(string: "http://\(device.ip)")!) }
+        if device.httpsPort == nil { urls.append(URL(string: "https://\(device.ip)")!) }
+        return urls
+    }
+
+    private static func basicDeviceInfo(_ base: URL, _ credentials: Credentials?) async -> VAPIXResult {
+        var request = URLRequest(url: base.appendingPathComponent("axis-cgi/basicdeviceinfo.cgi"), timeoutInterval: 4)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(#"{"apiVersion":"1.0","method":"getAllUnrestrictedProperties"}"#.utf8)
-        guard let (data, response) = try? await LocalHTTP.session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return parse(data)
+        let method = credentials == nil ? "getAllUnrestrictedProperties" : "getAllProperties"
+        request.httpBody = Data(#"{"apiVersion":"1.0","method":"\#(method)"}"#.utf8)
+        return await perform(request, credentials, parse: parse)
+    }
+
+    private static func paramProperties(_ base: URL, _ credentials: Credentials?) async -> VAPIXResult {
+        var components = URLComponents(url: base.appendingPathComponent("axis-cgi/param.cgi"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "action", value: "list"),
+            URLQueryItem(name: "group", value: "root.Brand,root.Properties.Firmware,root.Properties.System"),
+        ]
+        let request = URLRequest(url: components.url!, timeoutInterval: 4)
+        return await perform(request, credentials, parse: parseParams)
+    }
+
+    private static func perform(_ request: URLRequest, _ credentials: Credentials?, parse: (Data) -> VAPIXInfo?) async -> VAPIXResult {
+        let delegate = credentials.map(AuthDelegate.init)
+        guard let (data, response) = try? await LocalHTTP.session.data(for: request, delegate: delegate),
+              let http = response as? HTTPURLResponse else { return .unavailable }
+        if http.statusCode == 401 || http.statusCode == 403 { return .unauthorized }
+        guard http.statusCode == 200, let info = parse(data) else { return .unavailable }
+        return .info(info)
     }
 
     static func parse(_ data: Data) -> VAPIXInfo? {
@@ -50,28 +89,71 @@ enum VAPIXClient {
             firmware: s("Version")
         )
     }
+
+    static func parseParams(_ data: Data) -> VAPIXInfo? {
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        var values: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            values[String(line[..<eq])] = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+        }
+        let info = VAPIXInfo(
+            brand: values["root.Brand.Brand"] ?? "",
+            model: values["root.Brand.ProdNbr"] ?? "",
+            fullName: values["root.Brand.ProdFullName"] ?? "",
+            deviceType: values["root.Brand.ProdType"] ?? "",
+            serial: values["root.Properties.System.SerialNumber"] ?? "",
+            firmware: values["root.Properties.Firmware.Version"] ?? ""
+        )
+        return info.firmware.isEmpty && info.model.isEmpty ? nil : info
+    }
+
+    /// Answers Digest challenges (and Basic only over HTTPS, so passwords never cross the LAN in clear text).
+    private final class AuthDelegate: NSObject, URLSessionTaskDelegate {
+        let credentials: Credentials
+        init(_ credentials: Credentials) { self.credentials = credentials }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            let space = challenge.protectionSpace
+            switch space.authenticationMethod {
+            case NSURLAuthenticationMethodServerTrust:
+                return LocalHTTP.trustDecision(for: challenge)
+            case NSURLAuthenticationMethodHTTPDigest,
+                 NSURLAuthenticationMethodHTTPBasic where space.protocol == "https":
+                guard challenge.previousFailureCount == 0 else { return (.rejectProtectionSpace, nil) }
+                return (.useCredential, URLCredential(user: credentials.username, password: credentials.password, persistence: .none))
+            default:
+                return (.rejectProtectionSpace, nil)
+            }
+        }
+    }
 }
 
 /// Shared session for talking to devices on the LAN. Cameras ship self-signed certificates,
-/// so TLS trust is relaxed — only for local-network hosts and only for read-only info lookups.
+/// so TLS trust is relaxed — only for private-range IPv4 hosts.
 enum LocalHTTP {
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 3
-        config.timeoutIntervalForResource = 5
+        config.timeoutIntervalForRequest = 4
+        config.timeoutIntervalForResource = 8
         config.httpMaximumConnectionsPerHost = 2
         config.urlCache = nil
+        config.urlCredentialStorage = nil
         return URLSession(configuration: config, delegate: TrustLocalDelegate(), delegateQueue: nil)
     }()
 
+    static func trustDecision(for challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust,
+              isPrivateIPv4(challenge.protectionSpace.host) else {
+            return (.performDefaultHandling, nil)
+        }
+        return (.useCredential, URLCredential(trust: trust))
+    }
+
     private final class TrustLocalDelegate: NSObject, URLSessionDelegate {
         func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-            guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-                  let trust = challenge.protectionSpace.serverTrust,
-                  isPrivateIPv4(challenge.protectionSpace.host) else {
-                return (.performDefaultHandling, nil)
-            }
-            return (.useCredential, URLCredential(trust: trust))
+            LocalHTTP.trustDecision(for: challenge)
         }
     }
 

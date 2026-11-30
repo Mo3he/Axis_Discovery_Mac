@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var search = ""
     @State private var selection = Set<Device.ID>()
     @State private var sortOrder = [KeyPathComparator(\Device.ipSortKey)]
+    @State private var loginRequest: LoginRequest?
 
     private var visibleDevices: [Device] {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -64,7 +65,7 @@ struct ContentView: View {
             .customizationID("mac")
 
             TableColumn("Firmware", value: \.firmware) { device in
-                Value(device.firmware, monospaced: true)
+                FirmwareCell(device: device) { loginRequest = LoginRequest(devices: [device]) }
             }
             .width(min: 70, ideal: 90)
             .customizationID("firmware")
@@ -85,6 +86,7 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { statusBar(count: rows.count) }
         .toolbar { toolbar }
         .navigationTitle("Axis Discovery")
+        .sheet(item: $loginRequest) { DeviceLoginSheet(request: $0).environment(engine) }
         .task(id: autoRefresh) { await refreshLoop() }
         .onCopyCommand {
             let text = devices(for: selection).map(\.tabSeparated).joined(separator: "\n")
@@ -146,11 +148,17 @@ struct ContentView: View {
             Button("Copy Serial Number") { copy(device.serial) }.disabled(device.serial.isEmpty)
             Button("Copy MAC Address") { copy(device.mac) }.disabled(device.mac.isEmpty)
             Button("Copy Row") { copy(device.tabSeparated) }
+            Divider()
+            Button(CredentialStore.deviceCredentials(for: device) == nil ? "Set Login…" : "Edit Login…") {
+                loginRequest = LoginRequest(devices: [device])
+            }
         } else if !devices.isEmpty {
             Button("Open \(devices.count) Devices in Browser") { devices.forEach { open($0.webURL) } }
             Divider()
             Button("Copy IP Addresses") { copy(devices.map(\.ip).joined(separator: "\n")) }
             Button("Copy Rows") { copy(devices.map(\.tabSeparated).joined(separator: "\n")) }
+            Divider()
+            Button("Set Login for \(devices.count) Devices…") { loginRequest = LoginRequest(devices: devices) }
         }
     }
 
@@ -245,6 +253,38 @@ private struct Value: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(text)
+        }
+    }
+}
+
+private struct FirmwareCell: View {
+    let device: Device
+    let onLogin: () -> Void
+
+    var body: some View {
+        if !device.firmware.isEmpty {
+            HStack(spacing: 4) {
+                Value(device.firmware, monospaced: true)
+                if device.authState == .authenticated {
+                    Image(systemName: "lock.open")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help("Read using stored login")
+                }
+            }
+        } else if device.authState == .needsLogin || device.authState == .loginFailed {
+            let failed = device.authState == .loginFailed
+            Button(action: onLogin) {
+                Label(failed ? "Login failed" : "Login required", systemImage: failed ? "lock.trianglebadge.exclamationmark" : "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            }
+            .buttonStyle(.plain)
+            .help(failed
+                  ? "The stored login was rejected. Click to set a login for this device."
+                  : "This device only reveals its firmware after login. Click to set a login, or add a default login in Settings.")
+        } else {
+            Value("")
         }
     }
 }

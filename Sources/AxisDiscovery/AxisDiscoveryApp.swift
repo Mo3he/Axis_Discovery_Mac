@@ -78,6 +78,7 @@ struct AxisDiscoveryApp: App {
 
         Settings {
             SettingsView()
+                .environment(engine)
         }
     }
 }
@@ -97,9 +98,10 @@ struct SettingsView: View {
                 ForEach(AutoRefresh.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Show only Axis devices", isOn: $axisOnly)
+            DefaultLoginSection()
         }
         .formStyle(.grouped)
-        .frame(width: 380)
+        .frame(width: 440)
         .onChange(of: appearance) { _, new in new.apply() }
     }
 }

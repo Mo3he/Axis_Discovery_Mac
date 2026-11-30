@@ -7,6 +7,9 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(parsed.model, "P3245-LVE")
         XCTAssertEqual(parsed.serial, "ACCC8E123456")
         XCTAssertEqual(parseAxisServiceName("Living room printer").serial, "")
+        let custom = parseAxisServiceName("Rack 1 T8524 - ACCC8EE7666C")
+        XCTAssertEqual(custom.model, "")
+        XCTAssertEqual(custom.serial, "ACCC8EE7666C")
     }
 
     func testMacDerivedFromSerialAndIPSorting() {
@@ -53,5 +56,13 @@ final class ParsingTests: XCTestCase {
     func testSSDPHeaders() {
         let h = SSDPScanner.parseHeaders("HTTP/1.1 200 OK\r\nLOCATION: http://10.0.0.2:49152/rootdesc1.xml\r\nST: upnp:rootdevice\r\n\r\n")
         XCTAssertEqual(h["location"], "http://10.0.0.2:49152/rootdesc1.xml")
+    }
+
+    func testParamCgiParsing() {
+        let body = "root.Brand.Brand=AXIS\nroot.Brand.ProdNbr=T8524\nroot.Brand.ProdType=Network Switch\nroot.Properties.Firmware.Version=2.6.3\nroot.Properties.System.SerialNumber=ACCC8EE7666C\n"
+        let info = VAPIXClient.parseParams(Data(body.utf8))
+        XCTAssertEqual(info?.firmware, "2.6.3")
+        XCTAssertEqual(info?.model, "T8524")
+        XCTAssertNil(VAPIXClient.parseParams(Data("# Error: Error -1 getting param in group 'root.Brand'".utf8)))
     }
 }

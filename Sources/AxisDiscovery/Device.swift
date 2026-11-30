@@ -11,6 +11,10 @@ enum DiscoverySource: String, CaseIterable, Comparable {
     }
 }
 
+enum AuthState: Hashable {
+    case unknown, anonymous, authenticated, needsLogin, loginFailed
+}
+
 struct Device: Identifiable, Hashable {
     var id: String { ip }
 
@@ -25,6 +29,7 @@ struct Device: Identifiable, Hashable {
     var httpsPort: Int?
     var sources: Set<DiscoverySource> = []
     var lastSeen: Date = .now
+    var authState: AuthState = .unknown
 
     var isAxis: Bool {
         let haystack = "\(manufacturer) \(name) \(model)".lowercased()
@@ -82,6 +87,7 @@ struct Device: Identifiable, Hashable {
         httpsPort = httpsPort ?? other.httpsPort
         sources.formUnion(other.sources)
         lastSeen = max(lastSeen, other.lastSeen)
+        if authState == .unknown { authState = other.authState }
     }
 
     /// Authoritative data (VAPIX) overwrites what discovery protocols guessed.
@@ -103,7 +109,8 @@ func parseAxisServiceName(_ name: String) -> (model: String, serial: String) {
           last.count == 12, last.allSatisfy(\.isHexDigit) else {
         return ("", "")
     }
-    let model = parts.dropLast().joined(separator: " - ")
-        .replacingOccurrences(of: "AXIS ", with: "", options: [.anchored, .caseInsensitive])
-    return (model, last.uppercased())
+    let prefix = parts.dropLast().joined(separator: " - ")
+    // Custom names ("Rack 1 T8524") aren't models; only trust the default "AXIS <model>" form.
+    guard prefix.lowercased().hasPrefix("axis ") else { return ("", last.uppercased()) }
+    return (String(prefix.dropFirst(5)), last.uppercased())
 }

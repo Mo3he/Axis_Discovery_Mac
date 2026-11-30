@@ -7,9 +7,9 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(parsed.model, "P3245-LVE")
         XCTAssertEqual(parsed.serial, "ACCC8E123456")
         XCTAssertEqual(parseAxisServiceName("Living room printer").serial, "")
-        let custom = parseAxisServiceName("Rack 1 T8524 - ACCC8EE7666C")
+        let custom = parseAxisServiceName("Rack 1 T8524 - ACCC8E000001")
         XCTAssertEqual(custom.model, "")
-        XCTAssertEqual(custom.serial, "ACCC8EE7666C")
+        XCTAssertEqual(custom.serial, "ACCC8E000001")
     }
 
     func testMacDerivedFromSerialAndIPSorting() {
@@ -59,7 +59,7 @@ final class ParsingTests: XCTestCase {
     }
 
     func testParamCgiParsing() {
-        let body = "root.Brand.Brand=AXIS\nroot.Brand.ProdNbr=T8524\nroot.Brand.ProdType=Network Switch\nroot.Properties.Firmware.Version=2.6.3\nroot.Properties.System.SerialNumber=ACCC8EE7666C\n"
+        let body = "root.Brand.Brand=AXIS\nroot.Brand.ProdNbr=T8524\nroot.Brand.ProdType=Network Switch\nroot.Properties.Firmware.Version=2.6.3\nroot.Properties.System.SerialNumber=ACCC8E000001\n"
         let info = VAPIXClient.parseParams(Data(body.utf8))
         XCTAssertEqual(info?.firmware, "2.6.3")
         XCTAssertEqual(info?.model, "T8524")

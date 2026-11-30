@@ -63,46 +63,100 @@ struct DeviceLoginSheet: View {
     }
 }
 
-/// Default login used for every device that has no override.
-struct DefaultLoginSection: View {
+/// Shared logins tried, in order, on every device that refuses anonymous access.
+struct LoginsView: View {
+    var showsDoneButton = true
     @Environment(DiscoveryEngine.self) private var engine
-    @State private var username = ""
-    @State private var password = ""
-    @State private var stored: Credentials?
-
-    private var saved: Bool {
-        stored != nil && stored == Credentials(username: username, password: password)
-    }
+    @Environment(\.dismiss) private var dismiss
+    @State private var logins: [Credentials] = []
+    @State private var newUsername = "root"
+    @State private var newPassword = ""
 
     var body: some View {
-        Section {
-            TextField("Username", text: $username, prompt: Text("root"))
-            SecureField("Password", text: $password)
-            HStack {
-                if saved { Label("Saved", systemImage: "checkmark").foregroundStyle(.green) }
-                Spacer()
-                Button("Clear") {
-                    CredentialStore.defaultCredentials = nil
-                    username = ""; password = ""; stored = nil
-                }
-                Button("Save") {
-                    let creds = Credentials(username: username, password: password)
-                    CredentialStore.defaultCredentials = creds
-                    stored = creds
-                    engine.retryLogin()
-                }
-                .disabled(username.isEmpty)
+        VStack(alignment: .leading, spacing: 12) {
+            if showsDoneButton {
+                Text("Logins").font(.headline)
             }
-        } header: {
-            Text("Default Login")
-        } footer: {
-            Text("Optional. Used only when a device refuses anonymous access, to read model, serial and firmware. Per-device logins (right-click a device) take precedence. Stored in the macOS Keychain.")
+            Text("Each login is tried in order on devices that refuse anonymous access, until one works. The app remembers which login opened each device. Logins are stored in your Keychain and only used to read model, serial and firmware.")
+                .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            List {
+                ForEach(logins) { login in
+                    HStack {
+                        Image(systemName: "person.crop.circle")
+                            .foregroundStyle(.secondary)
+                        Text(login.username)
+                        Text(String(repeating: "•", count: min(max(login.password.count, 4), 12)))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            logins.removeAll { $0.id == login.id }
+                            save()
+                        } label: {
+                            Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove this login")
+                    }
+                }
+                .onMove { from, to in
+                    logins.move(fromOffsets: from, toOffset: to)
+                    save()
+                }
+            }
+            .listStyle(.bordered(alternatesRowBackgrounds: true))
+            .frame(minHeight: 120)
+            .overlay {
+                if logins.isEmpty {
+                    Text("No logins yet").foregroundStyle(.tertiary)
+                }
+            }
+
+            HStack {
+                TextField("Username", text: $newUsername)
+                    .frame(width: 120)
+                SecureField("Password", text: $newPassword)
+                    .onSubmit(add)
+                Button("Add", action: add)
+                    .disabled(newUsername.isEmpty)
+            }
+
+            HStack {
+                let locked = engine.lockedCount
+                if locked > 0 {
+                    Label("\(locked) device\(locked == 1 ? "" : "s") still need\(locked == 1 ? "s" : "") a login", systemImage: "lock.fill")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label("No devices need a login", systemImage: "lock.open")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if showsDoneButton {
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .font(.callout)
         }
-        .onAppear {
-            stored = CredentialStore.defaultCredentials
-            username = stored?.username ?? ""
-            password = stored?.password ?? ""
+        .padding(showsDoneButton ? 20 : 0)
+        .frame(width: showsDoneButton ? 460 : nil)
+        .onAppear { logins = CredentialStore.logins }
+    }
+
+    private func add() {
+        guard !newUsername.isEmpty else { return }
+        let login = Credentials(username: newUsername, password: newPassword)
+        if !logins.contains(where: { $0.sameLogin(as: login) }) {
+            logins.append(login)
+            save()
         }
+        newPassword = ""
+    }
+
+    private func save() {
+        CredentialStore.logins = logins
+        engine.retryLogin()
     }
 }

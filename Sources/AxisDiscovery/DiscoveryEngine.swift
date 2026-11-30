@@ -86,15 +86,7 @@ final class DiscoveryEngine {
             var result = await VAPIXClient.deviceInfo(for: device)
             var state: AuthState = .anonymous
             if case .unauthorized = result {
-                state = .needsLogin
-                if let creds = CredentialStore.credentials(for: devices[ip] ?? device) {
-                    result = await VAPIXClient.deviceInfo(for: device, credentials: creds)
-                    switch result {
-                    case .info: state = .authenticated
-                    case .unauthorized: state = .loginFailed
-                    case .unavailable: state = .needsLogin
-                    }
-                }
+                (result, state) = await tryLogins(on: devices[ip] ?? device)
             }
             enriching.remove(ip)
             enriched.insert(ip)
@@ -107,6 +99,29 @@ final class DiscoveryEngine {
             }
             devices[ip] = current
         }
+    }
+
+    /// Tries each candidate login in order; stops at the first that works or when the device stops answering.
+    private func tryLogins(on device: Device) async -> (VAPIXResult, AuthState) {
+        let candidates = CredentialStore.candidates(for: device)
+        guard !candidates.isEmpty else { return (.unauthorized, .needsLogin) }
+        for creds in candidates {
+            let result = await VAPIXClient.deviceInfo(for: device, credentials: creds)
+            switch result {
+            case .info:
+                CredentialStore.rememberWorkingLogin(creds, for: device)
+                return (result, .authenticated)
+            case .unauthorized:
+                continue
+            case .unavailable:
+                return (result, .needsLogin)
+            }
+        }
+        return (.unauthorized, .loginFailed)
+    }
+
+    var lockedCount: Int {
+        devices.values.filter { $0.isAxis && [.needsLogin, .loginFailed].contains($0.authState) }.count
     }
 
     /// Re-query devices after credentials change (all locked ones, or a specific device).

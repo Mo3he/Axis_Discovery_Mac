@@ -17,7 +17,7 @@ A native macOS app that finds Axis cameras, speakers, intercoms, encoders, switc
 - **Auto-refresh**: off, 15 s, 30 s, 1 min or 5 min. Devices stay listed during a rescan and are removed only if they stop answering.
 - **Appearance**: System, Light or Dark, from the toolbar or Settings (`⌘,`).
 - **Axis-only filter**: hides other UPnP/ONVIF devices on the network (on by default).
-- **Optional logins**: some devices (e.g. T85xx switches, W800) only reveal their firmware after login. They show a 🔒 *Login required* label in the Firmware column. Add a default login in Settings, or right-click → *Set Login…* for a per-device override (several selected devices work too). Logins are stored in the macOS Keychain and used only for read-only device-info requests, and only after anonymous access is refused. Passwords go out using Digest auth, or Basic over HTTPS only, never in clear text.
+- **Logins**: some devices, such as T85xx switches and W800 systems, only reveal their firmware after login. They show a 🔒 *Login required* label in the Firmware column. Click the **Logins** (🔑) toolbar button, or the lock, to add as many logins as you like. Each locked device tries them in order until one works, and the app remembers which login opened which device. Drag the list to reorder it. You can also right-click a device → *Set Login…* for a per-device override, which is always tried first. Logins are stored in the macOS Keychain and used only for read-only device-info requests, and only after anonymous access is refused. Passwords go out using Digest auth, or Basic over HTTPS only, never in clear text.
 - Search across name, IP, model, serial, MAC and firmware. `⌘R` rescans.
 
 Without a login, no credentials are sent. No device settings are ever changed, and everything stays on your Mac.
@@ -49,7 +49,7 @@ Run the tests with `swift test`. To regenerate the icon after editing `scripts/m
 
 - **Nothing found**: open System Settings → Privacy & Security → Local Network and make sure *Axis Discovery* is enabled.
 - Guest Wi-Fi, client isolation, VLANs, VPNs and firewalls can block multicast discovery, even when a device's web page is reachable.
-- Missing serial or model means the device doesn't publish that information. A 🔒 in the Firmware column means the device needs a login; a red lock means the stored login was rejected.
+- Missing serial or model means the device doesn't publish that information. A 🔒 in the Firmware column means the device needs a login; a red lock means none of the saved logins worked. Each wrong login counts as a failed attempt on the device, so keep the list short if brute-force protection is enabled.
 - When a device has HTTPS only, the app tries HTTPS for the VAPIX lookup. Self-signed certificates are accepted for private-range IPs only.
 
 ## License

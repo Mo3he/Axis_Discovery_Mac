@@ -65,4 +65,10 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(info?.model, "T8524")
         XCTAssertNil(VAPIXClient.parseParams(Data("# Error: Error -1 getting param in group 'root.Brand'".utf8)))
     }
+
+    func testLegacyCredentialsDecodeWithoutID() throws {
+        let legacy = try JSONDecoder().decode(Credentials.self, from: Data(#"{"username":"root","password":"pw"}"#.utf8))
+        XCTAssertEqual(legacy.username, "root")
+        XCTAssertTrue(legacy.sameLogin(as: Credentials(username: "root", password: "pw")))
+    }
 }

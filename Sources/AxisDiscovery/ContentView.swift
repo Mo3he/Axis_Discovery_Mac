@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var selection = Set<Device.ID>()
     @State private var sortOrder = [KeyPathComparator(\Device.ipSortKey)]
     @State private var loginRequest: LoginRequest?
+    @State private var showingLogins = false
 
     private var visibleDevices: [Device] {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -65,7 +66,7 @@ struct ContentView: View {
             .customizationID("mac")
 
             TableColumn("Firmware", value: \.firmware) { device in
-                FirmwareCell(device: device) { loginRequest = LoginRequest(devices: [device]) }
+                FirmwareCell(device: device) { showingLogins = true }
             }
             .width(min: 70, ideal: 90)
             .customizationID("firmware")
@@ -87,6 +88,7 @@ struct ContentView: View {
         .toolbar { toolbar }
         .navigationTitle("Axis Discovery")
         .sheet(item: $loginRequest) { DeviceLoginSheet(request: $0).environment(engine) }
+        .sheet(isPresented: $showingLogins) { LoginsView().environment(engine) }
         .task(id: autoRefresh) { await refreshLoop() }
         .onCopyCommand {
             let text = devices(for: selection).map(\.tabSeparated).joined(separator: "\n")
@@ -106,6 +108,15 @@ struct ContentView: View {
             }
             .help("Scan the network now (⌘R)")
             .disabled(engine.isScanning)
+
+            Button {
+                showingLogins = true
+            } label: {
+                Label("Logins", systemImage: engine.lockedCount > 0 ? "key.fill" : "key")
+            }
+            .help(engine.lockedCount > 0
+                  ? "Logins: \(engine.lockedCount) devices need a login"
+                  : "Logins tried on devices that need one")
 
             Toggle(isOn: $axisOnly) {
                 Label("Axis only", systemImage: "line.3.horizontal.decrease.circle")
@@ -281,8 +292,8 @@ private struct FirmwareCell: View {
             }
             .buttonStyle(.plain)
             .help(failed
-                  ? "The stored login was rejected. Click to set a login for this device."
-                  : "This device only reveals its firmware after login. Click to set a login, or add a default login in Settings.")
+                  ? "None of the saved logins worked. Click to manage logins, or right-click the device to set its own login."
+                  : "This device only reveals its firmware after login. Click to add logins.")
         } else {
             Value("")
         }

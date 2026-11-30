@@ -98,10 +98,12 @@ struct SettingsView: View {
                 ForEach(AutoRefresh.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Show only Axis devices", isOn: $axisOnly)
-            DefaultLoginSection()
+            Section("Logins") {
+                LoginsView(showsDoneButton: false)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
+        .frame(width: 480)
         .onChange(of: appearance) { _, new in new.apply() }
     }
 }

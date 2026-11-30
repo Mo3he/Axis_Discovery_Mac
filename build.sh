@@ -42,12 +42,12 @@ rm -f "$ZIP"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   [[ "$SIGN_IDENTITY" == Developer\ ID\ Application* ]] || { echo "NOTARY_PROFILE needs a Developer ID Application SIGN_IDENTITY" >&2; exit 1; }
   echo "==> Notarizing (profile: $NOTARY_PROFILE)"
-  ditto -c -k --keepParent "$APP" "$ZIP"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$APP"
   spctl --assess --type execute --verbose "$APP"
   rm -f "$ZIP"
 fi
 
-ditto -c -k --keepParent "$APP" "$ZIP"
+ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 echo "==> Done: $APP"

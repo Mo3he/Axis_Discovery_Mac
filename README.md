@@ -1,8 +1,10 @@
 # Axis Discovery for Mac
 
+<img src="Resources/AppIcon.png" alt="icon" width="128">
+
 A native macOS app that finds Axis cameras, speakers, intercoms, encoders, switches and other Axis devices on your local network. It shows them in one sortable, searchable table.
 
-![icon](Resources/AppIcon.png)
+
 
 ## Features
 

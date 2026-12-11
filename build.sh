@@ -11,11 +11,11 @@ VERSION="${1:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || tru
 VERSION="${VERSION:-1.0.0}"
 BUILD="${2:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
-APP="build/Axis Discovery.app"
+APP='build/Axis Discovery.app'
 
 [[ -f Resources/AppIcon.icns ]] || swift scripts/make-icon.swift
 
-echo "==> Building universal release binary"
+echo '==> Building universal release binary'
 swift build -c release --arch arm64 --arch x86_64
 BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/AxisDiscovery"
 
@@ -28,7 +28,7 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist >
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 echo "==> Signing ($SIGN_IDENTITY)"
-if [[ "$SIGN_IDENTITY" == "-" ]]; then
+if [[ "$SIGN_IDENTITY" == '-' ]]; then
   codesign --force --sign - "$APP"
 else
   codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
@@ -38,7 +38,7 @@ codesign --verify --strict "$APP"
 DMG="build/AxisDiscovery-$VERSION.dmg"
 NOTARIZE=false
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
-  [[ "$SIGN_IDENTITY" == Developer\ ID\ Application* ]] || { echo "NOTARY_PROFILE needs a Developer ID Application SIGN_IDENTITY" >&2; exit 1; }
+  [[ "$SIGN_IDENTITY" == Developer\ ID\ Application* ]] || { echo 'NOTARY_PROFILE needs a Developer ID Application SIGN_IDENTITY' >&2; exit 1; }
   NOTARIZE=true
 fi
 
@@ -49,7 +49,7 @@ notarize() {
 
 # Staple the app itself so it still verifies offline after being copied out of the DMG.
 if $NOTARIZE; then
-  ZIP="build/notarize-tmp.zip"
+  ZIP=build/notarize-tmp.zip
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   notarize "$ZIP"
   rm -f "$ZIP"
@@ -57,15 +57,15 @@ if $NOTARIZE; then
 fi
 
 echo "==> Creating $DMG"
-STAGE="build/dmg-stage"
+STAGE=build/dmg-stage
 rm -rf "$STAGE" "$DMG"
 mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -volname "Axis Discovery" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+hdiutil create -quiet -volname 'Axis Discovery' -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
 rm -rf "$STAGE"
 
-if [[ "$SIGN_IDENTITY" != "-" ]]; then
+if [[ "$SIGN_IDENTITY" != '-' ]]; then
   codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 fi
 if $NOTARIZE; then

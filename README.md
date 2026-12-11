@@ -38,7 +38,7 @@ Without a login, no credentials are sent. No device settings are ever changed, a
 
 ```sh
 ./build.sh              # → build/Axis Discovery.app + build/AxisDiscovery-<ver>.dmg
-open "build/Axis Discovery.app"
+open 'build/Axis Discovery.app'
 ```
 
 The build is ad-hoc signed by default. To sign and notarize for distribution:
@@ -47,7 +47,7 @@ The build is ad-hoc signed by default. To sign and notarize for distribution:
 # one-time: store notarization credentials (app-specific password from appleid.apple.com)
 xcrun notarytool store-credentials notary --apple-id you@example.com --team-id TEAMID
 
-SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=notary ./build.sh
+SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' NOTARY_PROFILE=notary ./build.sh
 ```
 
 Run the tests with `swift test`. To regenerate the icon after editing `scripts/make-icon.swift`, run `swift scripts/make-icon.swift`.

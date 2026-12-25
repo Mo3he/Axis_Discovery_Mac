@@ -69,6 +69,12 @@ struct Device: Identifiable, Hashable {
         return URL(string: "http://\(ip)")
     }
 
+    /// For "Open HTTPS": the announced HTTPS port, if the device has one.
+    var httpsURL: URL? {
+        let port = httpsPort ?? 443
+        return URL(string: port == 443 ? "https://\(ip)" : "https://\(ip):\(port)")
+    }
+
     var rtspURL: URL? { URL(string: "rtsp://\(ip)/axis-media/media.amp") }
     var sshURL: URL? { URL(string: "ssh://root@\(ip)") }
 

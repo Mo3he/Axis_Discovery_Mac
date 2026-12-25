@@ -28,6 +28,13 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(d.webURL?.absoluteString, "http://192.168.1.5")
     }
 
+    func testHTTPSURLKeepsCustomPort() {
+        var d = Device(ip: "192.168.1.5")
+        XCTAssertEqual(d.httpsURL?.absoluteString, "https://192.168.1.5")
+        d.httpsPort = 8443
+        XCTAssertEqual(d.httpsURL?.absoluteString, "https://192.168.1.5:8443")
+    }
+
     func testProbeMatchParsing() {
         let xml = """
         <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery"><s:Body><d:ProbeMatches><d:ProbeMatch>

@@ -150,7 +150,7 @@ struct ContentView: View {
     private func contextMenu(for devices: [Device]) -> some View {
         if let device = devices.first, devices.count == 1 {
             Button("Open in Browser") { open(device.webURL) }
-            Button("Open HTTPS in Browser") { open(URL(string: "https://\(device.ip)")) }
+            Button("Open HTTPS in Browser") { open(device.httpsURL) }
             Divider()
             Button("Open Live Stream (RTSP)") { open(device.rtspURL) }
             Button("SSH as root") { open(device.sshURL) }

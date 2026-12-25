@@ -9,7 +9,7 @@ final class DiscoveryEngine {
     private(set) var lastScan: Date?
 
     @ObservationIgnored private let bonjour = BonjourScanner()
-    @ObservationIgnored private var enriched: Set<String> = []
+    @ObservationIgnored private var policy = ScanPolicy()
     @ObservationIgnored private var enriching: Set<String> = []
     @ObservationIgnored private var scanTask: Task<Void, Never>?
 
@@ -21,8 +21,8 @@ final class DiscoveryEngine {
         }
     }
 
-    /// Rescans the network. Devices stay visible during the scan and are removed afterwards
-    /// only if no protocol reported them, so auto-refresh doesn't flicker.
+    /// Rescans the network. Devices stay visible during the scan and are removed only after
+    /// no protocol has reported them for two scans in a row, so auto-refresh doesn't flicker.
     func scan(forceEnrich: Bool = false) async {
         if let scanTask {
             await scanTask.value
@@ -38,7 +38,9 @@ final class DiscoveryEngine {
         isScanning = true
         defer { isScanning = false }
         let scanStart = Date()
-        if forceEnrich { enriched.removeAll() }
+        if forceEnrich { policy.forgetAll() }
+        // Ask known devices for their details again when they are due.
+        for ip in devices.keys { enrichIfNeeded(ip) }
 
         bonjour.start()
         async let ssdp = SSDPScanner.scan()
@@ -53,13 +55,16 @@ final class DiscoveryEngine {
 
         while !enriching.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
 
-        devices = devices.filter { $0.value.lastSeen >= scanStart }
+        for (ip, device) in devices where device.lastSeen < scanStart {
+            if policy.missed(ip) { devices[ip] = nil }
+        }
         lastScan = .now
     }
 
     private func ingest(_ incoming: Device) {
         var device = incoming
         device.lastSeen = .now
+        policy.seen(device.ip)
         if var existing = devices[device.ip] {
             existing.merge(device)
             // Bonjour carries the user-assigned name and TXT model, which beat SSDP/ONVIF defaults.
@@ -78,7 +83,7 @@ final class DiscoveryEngine {
     }
 
     private func enrichIfNeeded(_ ip: String) {
-        guard let device = devices[ip], !enriched.contains(ip), !enriching.contains(ip) else { return }
+        guard let device = devices[ip], policy.shouldQuery(ip), !enriching.contains(ip) else { return }
         // Only query things that look like Axis or that we know nothing about.
         guard device.isAxis || device.manufacturer.isEmpty else { return }
         enriching.insert(ip)
@@ -89,7 +94,12 @@ final class DiscoveryEngine {
                 (result, state) = await tryLogins(on: devices[ip] ?? device)
             }
             enriching.remove(ip)
-            enriched.insert(ip)
+            switch result {
+            case .info: policy.queried(ip, .answered)
+            case .unauthorized: policy.queried(ip, .locked)
+            case .unavailable:
+                policy.queried(ip, [.needsLogin, .loginFailed].contains(state) ? .locked : .failed)
+            }
             guard var current = devices[ip] else { return }
             if case .info(let info) = result {
                 current.apply(info)
@@ -130,7 +140,7 @@ final class DiscoveryEngine {
             .filter { [.needsLogin, .loginFailed].contains($0.authState) }
             .map(\.ip))
         for ip in targets {
-            enriched.remove(ip)
+            policy.forget(ip)
             enrichIfNeeded(ip)
         }
     }

@@ -22,8 +22,9 @@ A native macOS app that finds Axis cameras, speakers, intercoms, encoders, switc
 - **Axis-only filter**: hides other UPnP/ONVIF devices on the network (on by default).
 - **Logins**: some devices, such as T85xx switches and W800 systems, only reveal their firmware after login. They show a 🔒 *Login required* label in the Firmware column. Click the **Logins** (🔑) toolbar button, or the lock, to add as many logins as you like. Each locked Axis device tries them in order until one works, and the app remembers which login opened which device. Drag the list to reorder it. You can also right-click a device → *Set Login…* for a per-device override, which is always tried first. Logins are stored in the macOS Keychain and used only for read-only device-info requests, and only after anonymous access is refused. Shared logins are only sent with Digest auth. A login you set for one device may also be sent with Basic over HTTPS, and only to the certificate that device showed the first time; save the login again after the certificate changes. A device that does not identify as Axis only gets a login you set for it.
 - Search across name, IP, model, serial, MAC and firmware. `⌘R` rescans.
+- **Update check**: once a day the app asks GitHub (`api.github.com`) whether there is a newer release, and shows a notice with a link to it. Nothing is downloaded or installed. GitHub sees your IP address, as with any website visit. Switch it off with *Check for updates automatically* in Settings (`⌘,`), or check by hand with *Check for Updates…* in the app menu.
 
-Without a login, no credentials are sent. No device settings are ever changed, and everything stays on your Mac.
+Without a login, no credentials are sent. No device settings are ever changed, and nothing about your devices or logins is sent to the internet.
 
 ## Requirements
 

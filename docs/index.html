@@ -433,7 +433,8 @@
         </div>
         <div class="faq">
           <details><summary>Does it change anything on my devices?</summary><p>No. It only reads public device information. Without a login, no credentials are sent at all.</p></details>
-          <details><summary>Where are my logins stored?</summary><p>In the macOS Keychain. They are only sent to devices that refuse anonymous access, using Digest authentication or Basic over HTTPS, never in clear text.</p></details>
+          <details><summary>Where are my logins stored?</summary><p>In the macOS Keychain. They are only sent to devices that refuse anonymous access, using Digest authentication. Only a login you set for one device may also use Basic, over HTTPS and to the certificate that device showed the first time.</p></details>
+          <details><summary>Does it connect to the internet?</summary><p>Only to check for a new version: once a day the app asks GitHub for the latest release and shows a notice if there is one. Nothing about your devices or logins is sent, and nothing is downloaded or installed. GitHub sees your IP address, as with any website visit. You can switch the check off in Settings.</p></details>
           <details><summary>Why doesn't it find anything?</summary><p>Check System Settings &rarr; Privacy &amp; Security &rarr; Local Network and make sure Axis Discovery is turned on. Guest Wi-Fi, VLANs, VPNs and firewalls can also block discovery.</p></details>
           <details><summary>Is there a Windows version?</summary><p>Not yet. This app is macOS only.</p></details>
         </div>

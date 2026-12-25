@@ -3,6 +3,8 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(DiscoveryEngine.self) private var engine
+    @Environment(UpdateChecker.self) private var updates
+    @AppStorage(UpdateCheck.automaticKey) private var checkForUpdates = true
     @AppStorage("appearance") private var appearance: AppAppearance = .system
     @AppStorage("autoRefresh") private var autoRefresh: AutoRefresh = .s30
     @AppStorage("axisOnly") private var axisOnly = true
@@ -84,12 +86,20 @@ struct ContentView: View {
         }
         .overlay { emptyState(rowCount: rows.count) }
         .searchable(text: $search, placement: .toolbar, prompt: "Name, IP, model, serial, MAC")
-        .safeAreaInset(edge: .bottom, spacing: 0) { statusBar(count: rows.count) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if let update = updates.notice {
+                    UpdateNotice(update: update) { updates.dismiss() }
+                }
+                statusBar(count: rows.count)
+            }
+        }
         .toolbar { toolbar }
         .navigationTitle("Axis Discovery")
         .sheet(item: $loginRequest) { DeviceLoginSheet(request: $0).environment(engine) }
         .sheet(isPresented: $showingLogins) { LoginsView().environment(engine) }
         .task(id: autoRefresh) { await refreshLoop() }
+        .task(id: checkForUpdates) { await updates.run(automatic: checkForUpdates) }
         .onCopyCommand {
             let text = devices(for: selection).map(\.tabSeparated).joined(separator: "\n")
             return [NSItemProvider(object: text as NSString)]

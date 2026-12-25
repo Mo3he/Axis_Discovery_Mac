@@ -61,15 +61,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct AxisDiscoveryApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var engine = DiscoveryEngine()
+    @State private var updates = UpdateChecker()
 
     var body: some Scene {
         Window("Axis Discovery", id: "main") {
             ContentView()
                 .environment(engine)
+                .environment(updates)
                 .frame(minWidth: 760, minHeight: 360)
         }
         .defaultSize(width: 1100, height: 560)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { Task { await updates.checkFromMenu() } }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Refresh") { Task { await engine.scan(forceEnrich: true) } }
                     .keyboardShortcut("r", modifiers: .command)
@@ -88,6 +93,7 @@ struct SettingsView: View {
     @AppStorage("autoRefresh") private var autoRefresh: AutoRefresh = .s30
     @AppStorage("axisOnly") private var axisOnly = true
     @AppStorage(BrowserChoice.defaultsKey) private var browser = BrowserChoice.systemDefault
+    @AppStorage(UpdateCheck.automaticKey) private var checkForUpdates = true
     @State private var browsers: [Browser] = []
 
     var body: some View {
@@ -105,6 +111,8 @@ struct SettingsView: View {
                 Divider()
                 ForEach(browsers) { Text($0.name).tag($0.id) }
             }
+            Toggle("Check for updates automatically", isOn: $checkForUpdates)
+                .help("Asks github.com once a day whether there is a newer version")
             Section("Logins") {
                 LoginsView(showsDoneButton: false)
             }

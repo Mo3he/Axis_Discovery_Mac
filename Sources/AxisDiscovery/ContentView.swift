@@ -293,7 +293,7 @@ private struct FirmwareCell: View {
             .buttonStyle(.plain)
             .help(failed
                   ? "None of the saved logins worked. Click to manage logins, or right-click the device to set its own login."
-                  : "This device only reveals its firmware after login. Click to add logins.")
+                  : "This device only reveals its firmware after login. Click to add logins, or right-click the device and choose Set Login.")
         } else {
             Value("")
         }

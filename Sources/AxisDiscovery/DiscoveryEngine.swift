@@ -66,6 +66,7 @@ final class DiscoveryEngine {
         device.lastSeen = .now
         policy.seen(device.ip)
         if var existing = devices[device.ip] {
+            let wasAxis = existing.isAxis
             existing.merge(device)
             // Bonjour carries the user-assigned name and TXT model, which beat SSDP/ONVIF defaults.
             // Devices may advertise both a custom and a default "AXIS <model> - <serial>" name; keep the custom one.
@@ -76,6 +77,8 @@ final class DiscoveryEngine {
                 if !device.model.isEmpty, !existing.sources.contains(.vapix) { existing.model = device.model }
             }
             devices[device.ip] = existing
+            // Shared logins were held back while it was not known to be an Axis device.
+            if !wasAxis, existing.isAxis, existing.authState == .needsLogin { policy.forget(device.ip) }
         } else {
             devices[device.ip] = device
         }
@@ -90,8 +93,11 @@ final class DiscoveryEngine {
         Task {
             var result = await VAPIXClient.deviceInfo(for: device)
             var state: AuthState = .anonymous
+            var triedAsAxis = true
             if case .unauthorized = result {
-                (result, state) = await tryLogins(on: devices[ip] ?? device)
+                let target = devices[ip] ?? device
+                triedAsAxis = target.isAxis
+                (result, state) = await tryLogins(on: target)
             }
             enriching.remove(ip)
             switch result {
@@ -108,18 +114,25 @@ final class DiscoveryEngine {
                 current.authState = state
             }
             devices[ip] = current
+            // Identified as Axis while we were asking: try again at the next scan, now with shared logins.
+            if !triedAsAxis, current.isAxis, state == .needsLogin { policy.forget(ip) }
         }
     }
 
     /// Tries each candidate login in order; stops at the first that works or when the device stops answering.
     private func tryLogins(on device: Device) async -> (VAPIXResult, AuthState) {
         let candidates = CredentialStore.candidates(for: device)
-        guard !candidates.isEmpty else { return (.unauthorized, .needsLogin) }
-        for creds in candidates {
-            let result = await VAPIXClient.deviceInfo(for: device, credentials: creds)
+        var sent = false
+        for (creds, isOwn) in candidates {
+            let attempt = LoginAttempt(creds, isOwn: isOwn)
+            let result = await VAPIXClient.deviceInfo(for: device, attempt: attempt)
+            sent = sent || attempt.sent
             switch result {
             case .info:
                 CredentialStore.rememberWorkingLogin(creds, for: device)
+                if isOwn, let pinned = attempt.pinned, pinned != creds.pinnedCertificate {
+                    CredentialStore.pinCertificate(pinned, for: device)
+                }
                 return (result, .authenticated)
             case .unauthorized:
                 continue
@@ -127,7 +140,8 @@ final class DiscoveryEngine {
                 return (result, .needsLogin)
             }
         }
-        return (.unauthorized, .loginFailed)
+        // Nothing sent means the user has to set a login for this device, not that one was wrong.
+        return (.unauthorized, sent ? .loginFailed : .needsLogin)
     }
 
     var lockedCount: Int {

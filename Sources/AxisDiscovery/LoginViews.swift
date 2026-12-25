@@ -22,7 +22,7 @@ struct DeviceLoginSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title).font(.headline)
-            Text("Used only to read device information (model, serial, firmware). Stored in your Keychain and sent with Digest authentication, or Basic over HTTPS only.")
+            Text("Used only to read device information (model, serial, firmware). Stored in your Keychain. Sent with Digest authentication, or with Basic over HTTPS to the certificate this device showed the first time.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -77,7 +77,7 @@ struct LoginsView: View {
             if showsDoneButton {
                 Text("Logins").font(.headline)
             }
-            Text("Each login is tried in order on devices that refuse anonymous access, until one works. The app remembers which login opened each device. Logins are stored in your Keychain and only used to read model, serial and firmware.")
+            Text("Each login is tried in order on Axis devices that refuse anonymous access, until one works. These logins are only sent with Digest authentication; if a device needs more, right-click it and choose Set Login. The app remembers which login opened each device. Logins are stored in your Keychain and only used to read model, serial and firmware.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

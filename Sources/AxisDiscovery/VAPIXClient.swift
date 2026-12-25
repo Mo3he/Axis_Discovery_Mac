@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct VAPIXInfo {
@@ -15,25 +16,47 @@ enum VAPIXResult {
     case unavailable
 }
 
+/// One login for one device, and what happened to it.
+final class LoginAttempt: @unchecked Sendable {
+    let credentials: Credentials
+    let isOwn: Bool
+    /// Certificate this device showed when its own login was first sent with Basic.
+    private(set) var pinned: String?
+    private(set) var sent = false
+
+    init(_ credentials: Credentials, isOwn: Bool) {
+        self.credentials = credentials
+        self.isOwn = isOwn
+        pinned = isOwn ? credentials.pinnedCertificate : nil
+    }
+
+    fileprivate func didSend(basicWith certificate: String?) {
+        sent = true
+        if let certificate { pinned = certificate }
+    }
+}
+
 /// Read-only VAPIX device info. Tries anonymously first; with credentials it falls back to
 /// param.cgi for devices (e.g. switches) that lack basicdeviceinfo.cgi.
 enum VAPIXClient {
-    static func deviceInfo(for device: Device, credentials: Credentials? = nil) async -> VAPIXResult {
+    static func deviceInfo(for device: Device, attempt: LoginAttempt? = nil) async -> VAPIXResult {
         var sawUnauthorized = false
         for base in baseURLs(for: device) {
-            switch await basicDeviceInfo(base, credentials) {
+            switch await basicDeviceInfo(base, attempt) {
             case .info(let info): return .info(info)
             case .unauthorized: sawUnauthorized = true
             case .unavailable: break
             }
-            if credentials != nil {
-                switch await paramProperties(base, credentials) {
+            if attempt != nil {
+                switch await paramProperties(base, attempt) {
                 case .info(let info): return .info(info)
                 case .unauthorized: sawUnauthorized = true
                 case .unavailable: break
                 }
             }
-            if sawUnauthorized { break } // Reachable on this scheme; no point trying the other.
+            // Stop once the device has refused us, so a wrong login counts only once. If the login
+            // was held back (HTTPS offering only Basic), try the next address: HTTP offers Digest.
+            if sawUnauthorized, attempt?.sent != false { break }
         }
         return sawUnauthorized ? .unauthorized : .unavailable
     }
@@ -47,23 +70,23 @@ enum VAPIXClient {
         return urls
     }
 
-    private static func basicDeviceInfo(_ base: URL, _ credentials: Credentials?) async -> VAPIXResult {
+    private static func basicDeviceInfo(_ base: URL, _ attempt: LoginAttempt?) async -> VAPIXResult {
         var request = URLRequest(url: base.appendingPathComponent("axis-cgi/basicdeviceinfo.cgi"), timeoutInterval: 4)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let method = credentials == nil ? "getAllUnrestrictedProperties" : "getAllProperties"
+        let method = attempt == nil ? "getAllUnrestrictedProperties" : "getAllProperties"
         request.httpBody = Data(#"{"apiVersion":"1.0","method":"\#(method)"}"#.utf8)
-        return await perform(request, credentials, parse: parse)
+        return await perform(request, attempt, parse: parse)
     }
 
     /// One group per request: some Axis switches fail Digest auth when the URI contains a comma.
-    private static func paramProperties(_ base: URL, _ credentials: Credentials?) async -> VAPIXResult {
+    private static func paramProperties(_ base: URL, _ attempt: LoginAttempt?) async -> VAPIXResult {
         var combined = Data()
         var unauthorized = false
         for group in ["root.Brand", "root.Properties"] {
             var components = URLComponents(url: base.appendingPathComponent("axis-cgi/param.cgi"), resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "action", value: "list"), URLQueryItem(name: "group", value: group)]
-            switch await fetch(URLRequest(url: components.url!, timeoutInterval: 4), credentials) {
+            switch await fetch(URLRequest(url: components.url!, timeoutInterval: 4), attempt) {
             case .success(let data): combined.append(data); combined.append(0x0A)
             case .unauthorized: unauthorized = true
             case .failed: break
@@ -73,8 +96,8 @@ enum VAPIXClient {
         return unauthorized ? .unauthorized : .unavailable
     }
 
-    private static func perform(_ request: URLRequest, _ credentials: Credentials?, parse: (Data) -> VAPIXInfo?) async -> VAPIXResult {
-        switch await fetch(request, credentials) {
+    private static func perform(_ request: URLRequest, _ attempt: LoginAttempt?, parse: (Data) -> VAPIXInfo?) async -> VAPIXResult {
+        switch await fetch(request, attempt) {
         case .success(let data): return parse(data).map(VAPIXResult.info) ?? .unavailable
         case .unauthorized: return .unauthorized
         case .failed: return .unavailable
@@ -87,10 +110,15 @@ enum VAPIXClient {
         case failed
     }
 
-    private static func fetch(_ request: URLRequest, _ credentials: Credentials?) async -> FetchResult {
-        let delegate = credentials.map(AuthDelegate.init)
+    private static func fetch(_ request: URLRequest, _ attempt: LoginAttempt?) async -> FetchResult {
+        // With a login, use a fresh session: the certificate check then happens on the same
+        // connection setup, and in the same delegate, as the password question.
+        let session = attempt.map {
+            URLSession(configuration: LocalHTTP.configuration, delegate: AuthDelegate($0, host: request.url?.host), delegateQueue: nil)
+        } ?? LocalHTTP.session
+        defer { if attempt != nil { session.finishTasksAndInvalidate() } }
         do {
-            let (data, response) = try await LocalHTTP.session.data(for: request, delegate: delegate)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { return .failed }
             if http.statusCode == 401 || http.statusCode == 403 { return .unauthorized }
             return http.statusCode == 200 ? .success(data) : .failed
@@ -134,23 +162,43 @@ enum VAPIXClient {
         return info.firmware.isEmpty && info.model.isEmpty ? nil : info
     }
 
-    /// Answers Digest challenges (and Basic only over HTTPS, so passwords never cross the LAN in clear text).
-    private final class AuthDelegate: NSObject, URLSessionTaskDelegate {
-        let credentials: Credentials
-        init(_ credentials: Credentials) { self.credentials = credentials }
+    /// Answers Digest challenges, and Basic only as LoginPolicy allows. Only task-level challenge
+    /// handling is implemented, so certificate and password questions both arrive here.
+    private final class AuthDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let attempt: LoginAttempt
+        let host: String?
+        private var certificate: String?
+
+        init(_ attempt: LoginAttempt, host: String?) {
+            self.attempt = attempt
+            self.host = host
+        }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
             let space = challenge.protectionSpace
             switch space.authenticationMethod {
             case NSURLAuthenticationMethodServerTrust:
+                certificate = space.serverTrust.flatMap(Self.fingerprint)
                 return LocalHTTP.trustDecision(for: challenge)
-            case NSURLAuthenticationMethodHTTPDigest,
-                 NSURLAuthenticationMethodHTTPBasic where space.protocol == "https":
-                guard challenge.previousFailureCount == 0 else { return (.rejectProtectionSpace, nil) }
-                return (.useCredential, URLCredential(user: credentials.username, password: credentials.password, persistence: .none))
+            case NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodHTTPBasic:
+                // A redirect must not take the login to another host.
+                guard space.host == host, challenge.previousFailureCount == 0 else { return (.rejectProtectionSpace, nil) }
+                let basic = space.authenticationMethod == NSURLAuthenticationMethodHTTPBasic
+                if basic, !LoginPolicy.allowsBasic(isOwn: attempt.isOwn, scheme: space.protocol,
+                                                   pinned: attempt.pinned, presented: certificate) {
+                    return (.rejectProtectionSpace, nil)
+                }
+                attempt.didSend(basicWith: basic ? certificate : nil)
+                let login = attempt.credentials
+                return (.useCredential, URLCredential(user: login.username, password: login.password, persistence: .none))
             default:
                 return (.rejectProtectionSpace, nil)
             }
+        }
+
+        private static func fingerprint(_ trust: SecTrust) -> String? {
+            guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else { return nil }
+            return SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
         }
     }
 }
@@ -158,15 +206,17 @@ enum VAPIXClient {
 /// Shared session for talking to devices on the LAN. Cameras ship self-signed certificates,
 /// so TLS trust is relaxed — only for private-range IPv4 hosts.
 enum LocalHTTP {
-    static let session: URLSession = {
+    static let session = URLSession(configuration: configuration, delegate: TrustLocalDelegate(), delegateQueue: nil)
+
+    static var configuration: URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 4
         config.timeoutIntervalForResource = 8
         config.httpMaximumConnectionsPerHost = 2
         config.urlCache = nil
         config.urlCredentialStorage = nil
-        return URLSession(configuration: config, delegate: TrustLocalDelegate(), delegateQueue: nil)
-    }()
+        return config
+    }
 
     static func trustDecision(for challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,

@@ -1,32 +1,6 @@
 import Foundation
 import Security
 
-struct Credentials: Codable, Equatable, Identifiable {
-    var id = UUID()
-    var username: String
-    var password: String
-
-    var isEmpty: Bool { username.isEmpty }
-
-    init(id: UUID = UUID(), username: String, password: String) {
-        self.id = id
-        self.username = username
-        self.password = password
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        username = try c.decode(String.self, forKey: .username)
-        password = try c.decode(String.self, forKey: .password)
-    }
-
-    /// Same login regardless of list identity.
-    func sameLogin(as other: Credentials) -> Bool {
-        username == other.username && password == other.password
-    }
-}
-
 /// Device logins in the macOS Keychain: a shared list tried on every device that needs a login,
 /// plus optional per-device overrides (keyed by serial number so they survive IP changes).
 enum CredentialStore {
@@ -62,30 +36,40 @@ enum CredentialStore {
     }
 
     static func deviceCredentials(for device: Device) -> Credentials? {
-        guard let data = loadData(deviceKey(for: device)),
-              let creds = try? JSONDecoder().decode(Credentials.self, from: data), !creds.isEmpty else { return nil }
-        return creds
+        storedDeviceLogin(for: device)?.login
+    }
+
+    private static func storedDeviceLogin(for device: Device) -> (account: String, login: Credentials)? {
+        for account in LoginPolicy.deviceAccounts(serial: device.serial, ip: device.ip) {
+            if let data = loadData(account),
+               let login = try? JSONDecoder().decode(Credentials.self, from: data), !login.isEmpty {
+                return (account, login)
+            }
+        }
+        return nil
+    }
+
+    static func pinCertificate(_ certificate: String, for device: Device) {
+        guard var stored = storedDeviceLogin(for: device) else { return }
+        stored.login.pinnedCertificate = certificate
+        saveData(try? JSONEncoder().encode(stored.login), account: stored.account)
     }
 
     static func setDeviceCredentials(_ credentials: Credentials?, for device: Device) {
         let data = credentials.flatMap { $0.isEmpty ? nil : try? JSONEncoder().encode($0) }
+        // Drop older copies, such as one saved under the IP before the serial was known.
+        LoginPolicy.deviceAccounts(serial: device.serial, ip: device.ip).forEach { saveData(nil, account: $0) }
         saveData(data, account: deviceKey(for: device))
     }
 
     /// Logins to try, in order: per-device override, the shared login that worked last time, then the rest.
-    static func candidates(for device: Device) -> [Credentials] {
-        var result: [Credentials] = []
-        func add(_ c: Credentials?) {
-            guard let c, !c.isEmpty, !result.contains(where: { $0.sameLogin(as: c) }) else { return }
-            result.append(c)
+    static func candidates(for device: Device) -> [(login: Credentials, isOwn: Bool)] {
+        var shared = logins
+        if let rememberedID = remembered[deviceKey(for: device)],
+           let index = shared.firstIndex(where: { $0.id.uuidString == rememberedID }) {
+            shared.insert(shared.remove(at: index), at: 0)
         }
-        add(deviceCredentials(for: device))
-        let shared = logins
-        if let rememberedID = remembered[deviceKey(for: device)] {
-            add(shared.first { $0.id.uuidString == rememberedID })
-        }
-        shared.forEach(add)
-        return result
+        return LoginPolicy.candidates(own: deviceCredentials(for: device), shared: shared, isAxis: device.isAxis)
     }
 
     /// Remembers which shared login opened a device (IDs only; no secrets in UserDefaults).

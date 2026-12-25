@@ -14,6 +14,7 @@ A native macOS app that finds Axis cameras, speakers, intercoms, encoders, switc
   - ONVIF WS-Discovery (also finds AXIS Camera Station servers)
   - Anonymous VAPIX `basicdeviceinfo.cgi` for model, product type, serial and firmware
 - **Clickable IPs**: click an IP, or double-click a row, to open the device in your browser.
+- **Choice of browser**: web pages open in the default browser of macOS, or in another installed browser chosen in Settings (`⌘,`). If that browser is removed, the default browser is used.
 - **Context menu**: Open in Browser / HTTPS, Open Live Stream (RTSP), SSH as root, and Copy IP / Serial / MAC / Row. Works on multiple selected rows too. `⌘C` copies the selected rows as tab-separated text.
 - **Columns**: Name, IP, Model, Type, Serial, MAC, Firmware, Found via. Right-click a column header to show or hide columns.
 - **Auto-refresh**: off, 15 s, 30 s, 1 min or 5 min. Devices stay listed during a rescan and are removed only if they stop answering.

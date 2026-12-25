@@ -87,6 +87,8 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearance: AppAppearance = .system
     @AppStorage("autoRefresh") private var autoRefresh: AutoRefresh = .s30
     @AppStorage("axisOnly") private var axisOnly = true
+    @AppStorage(BrowserChoice.defaultsKey) private var browser = BrowserChoice.systemDefault
+    @State private var browsers: [Browser] = []
 
     var body: some View {
         Form {
@@ -98,6 +100,11 @@ struct SettingsView: View {
                 ForEach(AutoRefresh.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Show only Axis devices", isOn: $axisOnly)
+            Picker("Open web pages in", selection: browserSelection) {
+                Text("Default browser").tag(BrowserChoice.systemDefault)
+                Divider()
+                ForEach(browsers) { Text($0.name).tag($0.id) }
+            }
             Section("Logins") {
                 LoginsView(showsDoneButton: false)
             }
@@ -105,5 +112,14 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480)
         .onChange(of: appearance) { _, new in new.apply() }
+        .onAppear { browsers = LinkOpener.installedBrowsers() }
+        // Browsers may have been added or removed while the app was in the background.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            browsers = LinkOpener.installedBrowsers()
+        }
+    }
+
+    private var browserSelection: Binding<String> {
+        Binding { BrowserChoice.selection(stored: browser, installed: browsers) } set: { browser = $0 }
     }
 }

@@ -80,7 +80,7 @@ struct ContentView: View {
         .contextMenu(forSelectionType: Device.ID.self) { ids in
             contextMenu(for: devices(for: ids))
         } primaryAction: { ids in
-            devices(for: ids).compactMap(\.webURL).forEach { NSWorkspace.shared.open($0) }
+            devices(for: ids).compactMap(\.webURL).forEach { LinkOpener.open($0) }
         }
         .overlay { emptyState(rowCount: rows.count) }
         .searchable(text: $search, placement: .toolbar, prompt: "Name, IP, model, serial, MAC")
@@ -235,7 +235,7 @@ struct ContentView: View {
     }
 
     private func open(_ url: URL?) {
-        if let url { NSWorkspace.shared.open(url) }
+        if let url { LinkOpener.open(url) }
     }
 
     private func copy(_ text: String) {
@@ -306,7 +306,7 @@ private struct IPLink: View {
 
     var body: some View {
         Button {
-            if let url = device.webURL { NSWorkspace.shared.open(url) }
+            if let url = device.webURL { LinkOpener.open(url) }
         } label: {
             Text(device.ip)
                 .fontDesign(.monospaced)
@@ -318,7 +318,7 @@ private struct IPLink: View {
             hovering = inside
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
-        .help("Open \(device.webURL?.absoluteString ?? device.ip) in your browser")
+        .help("Open \(device.webURL?.absoluteString ?? device.ip) in the browser")
     }
 }
 

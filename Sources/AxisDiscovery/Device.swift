@@ -47,6 +47,10 @@ struct Device: Identifiable, Hashable {
 
     /// Its details may be readable, but there is no login for the rest, such as the live stream.
     var lacksLogin: Bool { isLocked || loginFit == .missing || loginFit == .refused }
+    var hasLogin: Bool { !lacksLogin && (authState == .authenticated || loginFit == .fits) }
+
+    /// Devices without a login first, then those with one, then those where it is not known.
+    var loginSortKey: Int { lacksLogin ? 0 : hasLogin ? 1 : 2 }
 
     var isAxis: Bool {
         let haystack = "\(manufacturer) \(name) \(model)".lowercased()

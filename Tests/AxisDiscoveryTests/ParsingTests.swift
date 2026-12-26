@@ -20,6 +20,20 @@ final class ParsingTests: XCTestCase {
         XCTAssertLessThan(b.ipSortKey, a.ipSortKey)
     }
 
+    func testDevicesWithoutALoginSortFirst() {
+        func device(_ state: AuthState, _ fit: LoginFit) -> Device {
+            var d = Device(ip: "10.0.0.1"); d.authState = state; d.loginFit = fit
+            return d
+        }
+        for d in [device(.needsLogin, .unknown), device(.loginFailed, .unknown), device(.anonymous, .missing), device(.anonymous, .refused)] {
+            XCTAssertEqual(d.loginSortKey, 0)
+            XCTAssertFalse(d.hasLogin)
+        }
+        XCTAssertEqual(device(.authenticated, .unknown).loginSortKey, 1)
+        XCTAssertEqual(device(.anonymous, .fits).loginSortKey, 1)
+        XCTAssertEqual(device(.anonymous, .unknown).loginSortKey, 2)
+    }
+
     func testWebURLPrefersHTTPSOnlyWhenNoHTTP() {
         var d = Device(ip: "192.168.1.5")
         d.httpsPort = 443

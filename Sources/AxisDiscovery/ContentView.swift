@@ -44,6 +44,12 @@ struct ContentView: View {
             .width(min: 100, ideal: 120)
             .customizationID("ip")
 
+            TableColumn("Login", value: \.loginSortKey) { device in
+                LoginCell(device: device) { showingLogins = true }
+            }
+            .width(min: 44, ideal: 50)
+            .customizationID("login")
+
             TableColumn("Model", value: \.model) { device in
                 Value(device.model)
             }
@@ -69,9 +75,9 @@ struct ContentView: View {
             .customizationID("mac")
 
             TableColumn("Firmware", value: \.firmware) { device in
-                FirmwareCell(device: device) { showingLogins = true }
+                Value(device.firmware, monospaced: true)
             }
-            .width(min: 70, ideal: 110)
+            .width(min: 70, ideal: 90)
             .customizationID("firmware")
 
             TableColumn("Found via", value: \.sourceText) { device in
@@ -298,51 +304,37 @@ private struct Value: View {
     }
 }
 
-private struct FirmwareCell: View {
+/// Whether there is a saved login that works on the device.
+private struct LoginCell: View {
     let device: Device
     let onLogin: () -> Void
 
     var body: some View {
-        if !device.firmware.isEmpty {
-            HStack(spacing: 4) {
-                Value(device.firmware, monospaced: true)
-                if device.authState == .authenticated || device.loginFit == .fits {
-                    Image(systemName: "lock.open")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .help(device.authState == .authenticated ? "Read using stored login" : "A saved login fits this device")
-                } else if device.lacksLogin {
-                    lockButton(titled: false)
-                }
+        if device.lacksLogin {
+            let failed = device.authState == .loginFailed || device.loginFit == .refused
+            Button(action: onLogin) {
+                Label(failed ? "Login failed" : "Login required", systemImage: failed ? "lock.trianglebadge.exclamationmark" : "lock.fill")
+                    .labelStyle(.iconOnly)
+                    .rowTint(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
             }
-        } else if device.isLocked {
-            lockButton(titled: true)
+            .buttonStyle(.plain)
+            .help(help(failed: failed))
+        } else if device.hasLogin {
+            Image(systemName: "lock.open")
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Has a login")
+                .help("A saved login works on this device")
         } else {
             Value("")
         }
     }
 
-    /// Next to a firmware version read earlier there is only room for the symbol.
-    @ViewBuilder
-    private func lockButton(titled: Bool) -> some View {
-        let failed = device.authState == .loginFailed || device.loginFit == .refused
-        let label = Label(failed ? "Login failed" : "Login required", systemImage: failed ? "lock.trianglebadge.exclamationmark" : "lock.fill")
-            .font(.caption)
-            .rowTint(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-        Button(action: onLogin) {
-            if titled { label } else { label.labelStyle(.iconOnly) }
-        }
-        .buttonStyle(.plain)
-        .help(help(titled: titled, failed: failed))
-    }
-
-    private func help(titled: Bool, failed: Bool) -> String {
-        let outdated = device.isLocked && !titled ? "This firmware version was read earlier and may be out of date. " : ""
-        if failed {
-            return outdated + "None of the saved logins worked. Click to manage logins, or right-click the device to set its own login. Refresh tries them again."
-        }
-        return outdated + (device.isLocked
-            ? "This device only reveals its firmware after login. Click to add logins, or right-click the device and choose Set Login."
+    private func help(failed: Bool) -> String {
+        let details = !device.isLocked ? ""
+            : device.firmware.isEmpty ? "This device only shows its firmware after login. "
+            : "The firmware version was read earlier and may be out of date. "
+        return details + (failed
+            ? "None of the saved logins worked. Click to manage logins, or right-click the device to set its own login. Refresh tries them again."
             : "There is no login for this device yet. Click to add logins, or right-click the device and choose Set Login.")
     }
 }

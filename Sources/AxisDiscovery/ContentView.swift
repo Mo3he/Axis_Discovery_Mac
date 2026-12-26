@@ -8,7 +8,8 @@ struct ContentView: View {
     @AppStorage("appearance") private var appearance: AppAppearance = .system
     @AppStorage("autoRefresh") private var autoRefresh: AutoRefresh = .s30
     @AppStorage("axisOnly") private var axisOnly = true
-    @SceneStorage("columns") private var columns = TableColumnCustomization<Device>()
+    /// Order, visibility and widths. Not in SceneStorage: macOS drops that when the app quits.
+    @AppStorage("columns") private var columns = TableColumnCustomization<Device>()
 
     @State private var search = ""
     @State private var selection = Set<Device.ID>()
@@ -162,7 +163,10 @@ struct ContentView: View {
             Button("Open in Browser") { open(device.webURL) }
             Button("Open HTTPS in Browser") { open(device.httpsURL) }
             Divider()
-            Button("Open Live Stream (RTSP)") { open(device.rtspURL) }
+            let streamLogin = CredentialStore.streamLogin(for: device)
+            Button(streamLogin == nil ? "Open Live Stream (RTSP)" : "Open Live Stream (RTSP) with Login, Not Secure") {
+                open(device.rtspURL(login: streamLogin))
+            }
             Button("SSH as root") { open(device.sshURL) }
             Divider()
             Button("Copy IP Address") { copy(device.ip) }
@@ -256,6 +260,22 @@ struct ContentView: View {
 
 // MARK: - Cells
 
+/// Colored text can vanish on the highlight of a selected row, so there it takes the row's own text color.
+private struct RowTint: ViewModifier {
+    let style: AnyShapeStyle
+    @Environment(\.backgroundProminence) private var prominence
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(prominence == .increased ? AnyShapeStyle(.primary) : style)
+    }
+}
+
+private extension View {
+    func rowTint(_ style: some ShapeStyle) -> some View {
+        modifier(RowTint(style: AnyShapeStyle(style)))
+    }
+}
+
 private struct Value: View {
     let text: String
     let monospaced: Bool
@@ -291,22 +311,31 @@ private struct FirmwareCell: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .help("Read using stored login")
+                } else if device.isLocked {
+                    lockButton(titled: false)
                 }
             }
-        } else if device.authState == .needsLogin || device.authState == .loginFailed {
-            let failed = device.authState == .loginFailed
-            Button(action: onLogin) {
-                Label(failed ? "Login failed" : "Login required", systemImage: failed ? "lock.trianglebadge.exclamationmark" : "lock.fill")
-                    .font(.caption)
-                    .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-            }
-            .buttonStyle(.plain)
-            .help(failed
-                  ? "None of the saved logins worked. Click to manage logins, or right-click the device to set its own login."
-                  : "This device only reveals its firmware after login. Click to add logins, or right-click the device and choose Set Login.")
+        } else if device.isLocked {
+            lockButton(titled: true)
         } else {
             Value("")
         }
+    }
+
+    /// Next to a firmware version read earlier there is only room for the symbol.
+    @ViewBuilder
+    private func lockButton(titled: Bool) -> some View {
+        let failed = device.authState == .loginFailed
+        let label = Label(failed ? "Login failed" : "Login required", systemImage: failed ? "lock.trianglebadge.exclamationmark" : "lock.fill")
+            .font(.caption)
+            .rowTint(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        Button(action: onLogin) {
+            if titled { label } else { label.labelStyle(.iconOnly) }
+        }
+        .buttonStyle(.plain)
+        .help((titled ? "" : "This firmware version was read earlier and may be out of date. ") + (failed
+              ? "None of the saved logins worked. Click to manage logins, or right-click the device to set its own login."
+              : "This device only reveals its firmware after login. Click to add logins, or right-click the device and choose Set Login."))
     }
 }
 
@@ -321,7 +350,7 @@ private struct IPLink: View {
             Text(device.ip)
                 .fontDesign(.monospaced)
                 .underline(hovering)
-                .foregroundStyle(.link)
+                .rowTint(.link)
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -342,8 +371,8 @@ private struct SourceBadges: View {
                     .font(.caption2.weight(.medium))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(color(for: source).opacity(0.18), in: Capsule())
-                    .foregroundStyle(color(for: source))
+                    .background { Capsule().rowTint(color(for: source)).opacity(0.18) }
+                    .rowTint(color(for: source))
             }
         }
     }

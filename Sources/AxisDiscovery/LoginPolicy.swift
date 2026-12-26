@@ -21,6 +21,17 @@ enum LoginPolicy {
         return pinned == nil || pinned == presented
     }
 
+    static let streamLoginKey = "streamLogin"
+
+    /// The login passed to the video player, which may send it unencrypted. So only when the user turned that on,
+    /// and only one that belongs to this device: never a shared login that has not opened it before.
+    static func streamLogin(enabled: Bool, own: Credentials?, opened: Credentials?, isAxis: Bool) -> Credentials? {
+        guard enabled else { return nil }
+        if let own, !own.isEmpty { return own }
+        guard isAxis, let opened, !opened.isEmpty else { return nil }
+        return opened
+    }
+
     /// Keychain accounts that can hold a device's own login. The serial number is often learned
     /// only after logging in, so a login saved under the IP address must still be found.
     static func deviceAccounts(serial: String, ip: String) -> [String] {

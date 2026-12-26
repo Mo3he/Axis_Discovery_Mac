@@ -80,6 +80,15 @@ enum CredentialStore {
         UserDefaults.standard.set(map, forKey: rememberedKey)
     }
 
+    /// The login to pass to the video player, if the user turned that on.
+    static func streamLogin(for device: Device) -> Credentials? {
+        // Off: don't even read the Keychain.
+        guard UserDefaults.standard.bool(forKey: LoginPolicy.streamLoginKey) else { return nil }
+        // Not looked up by IP once the serial is known: another device may have had that address.
+        let opened = remembered[deviceKey(for: device)].flatMap { id in logins.first { $0.id.uuidString == id } }
+        return LoginPolicy.streamLogin(enabled: true, own: deviceCredentials(for: device), opened: opened, isAxis: device.isAxis)
+    }
+
     private static var remembered: [String: String] {
         UserDefaults.standard.dictionary(forKey: rememberedKey) as? [String: String] ?? [:]
     }

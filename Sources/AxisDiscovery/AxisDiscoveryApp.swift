@@ -94,6 +94,7 @@ struct SettingsView: View {
     @AppStorage("axisOnly") private var axisOnly = true
     @AppStorage(BrowserChoice.defaultsKey) private var browser = BrowserChoice.systemDefault
     @AppStorage(UpdateCheck.automaticKey) private var checkForUpdates = true
+    @AppStorage(LoginPolicy.streamLoginKey) private var streamLogin = false
     @State private var browsers: [Browser] = []
 
     var body: some View {
@@ -113,6 +114,19 @@ struct SettingsView: View {
             }
             Toggle("Check for updates automatically", isOn: $checkForUpdates)
                 .help("Asks github.com once a day whether there is a newer version")
+            Section("Live stream") {
+                Toggle("Pass the login to the video player", isOn: $streamLogin)
+                Label {
+                    Text("**Not secure:** the password is visible to the player and its history, and may be sent over the network unencrypted.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                Text("Uses the login you set for the device, or the shared login that opened it. Otherwise, and when this is off, the player asks for the login itself.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Section("Logins") {
                 LoginsView(showsDoneButton: false)
             }

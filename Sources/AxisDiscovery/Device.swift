@@ -31,6 +31,9 @@ struct Device: Identifiable, Hashable {
     var lastSeen: Date = .now
     var authState: AuthState = .unknown
 
+    /// Refuses to show its details without a login that works.
+    var isLocked: Bool { authState == .needsLogin || authState == .loginFailed }
+
     var isAxis: Bool {
         let haystack = "\(manufacturer) \(name) \(model)".lowercased()
         return haystack.contains("axis")
@@ -75,7 +78,19 @@ struct Device: Identifiable, Hashable {
         return URL(string: port == 443 ? "https://\(ip)" : "https://\(ip):\(port)")
     }
 
-    var rtspURL: URL? { URL(string: "rtsp://\(ip)/axis-media/media.amp") }
+    /// With a login, the address holds the password in readable form: only hand it to the player, never show or log it.
+    func rtspURL(login: Credentials? = nil) -> URL? {
+        var user = ""
+        if let login, !login.isEmpty {
+            // Everything else has a meaning in an address or is treated differently by players.
+            let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+            guard let name = login.username.addingPercentEncoding(withAllowedCharacters: plain),
+                  let password = login.password.addingPercentEncoding(withAllowedCharacters: plain) else { return nil }
+            user = "\(name):\(password)@"
+        }
+        return URL(string: "rtsp://\(user)\(ip)/axis-media/media.amp")
+    }
+
     var sshURL: URL? { URL(string: "ssh://root@\(ip)") }
 
     var tabSeparated: String {

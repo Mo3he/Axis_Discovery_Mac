@@ -36,18 +36,21 @@ final class LoginAttempt: @unchecked Sendable {
     }
 }
 
-/// Read-only VAPIX device info. Tries anonymously first; with credentials it falls back to
-/// param.cgi for devices (e.g. switches) that lack basicdeviceinfo.cgi.
+/// Read-only VAPIX device info. Tries anonymously first. Devices that lack basicdeviceinfo.cgi
+/// (old firmware, some switches) are asked through param.cgi, which usually needs a login.
 enum VAPIXClient {
     static func deviceInfo(for device: Device, attempt: LoginAttempt? = nil) async -> VAPIXResult {
         var sawUnauthorized = false
         for base in baseURLs(for: device) {
+            var answered = false
             switch await basicDeviceInfo(base, attempt) {
             case .info(let info): return .info(info)
             case .unauthorized: sawUnauthorized = true
-            case .unavailable: break
+            case .noInfo: answered = true
+            case .noAnswer: break
             }
-            if attempt != nil {
+            // Without a login this shows whether the device wants one: only a refusal here leads to a login being tried.
+            if attempt != nil || answered {
                 switch await paramProperties(base, attempt) {
                 case .info(let info): return .info(info)
                 case .unauthorized: sawUnauthorized = true
@@ -70,43 +73,55 @@ enum VAPIXClient {
         return urls
     }
 
-    private static func basicDeviceInfo(_ base: URL, _ attempt: LoginAttempt?) async -> VAPIXResult {
+    private enum BasicInfoResult {
+        case info(VAPIXInfo)
+        case unauthorized
+        /// The device answered, but not with device info: old firmware says 404.
+        case noInfo
+        case noAnswer
+    }
+
+    private static func basicDeviceInfo(_ base: URL, _ attempt: LoginAttempt?) async -> BasicInfoResult {
         var request = URLRequest(url: base.appendingPathComponent("axis-cgi/basicdeviceinfo.cgi"), timeoutInterval: 4)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let method = attempt == nil ? "getAllUnrestrictedProperties" : "getAllProperties"
         request.httpBody = Data(#"{"apiVersion":"1.0","method":"\#(method)"}"#.utf8)
-        return await perform(request, attempt, parse: parse)
+        switch await fetch(request, attempt) {
+        case .success(let data): return parse(data).map(BasicInfoResult.info) ?? .noInfo
+        case .unauthorized: return .unauthorized
+        case .otherStatus: return .noInfo
+        case .failed: return .noAnswer
+        }
     }
 
     /// One group per request: some Axis switches fail Digest auth when the URI contains a comma.
     private static func paramProperties(_ base: URL, _ attempt: LoginAttempt?) async -> VAPIXResult {
         var combined = Data()
         var unauthorized = false
-        for group in ["root.Brand", "root.Properties"] {
+        groups: for group in ["root.Brand", "root.Properties"] {
             var components = URLComponents(url: base.appendingPathComponent("axis-cgi/param.cgi"), resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "action", value: "list"), URLQueryItem(name: "group", value: group)]
             switch await fetch(URLRequest(url: components.url!, timeoutInterval: 4), attempt) {
             case .success(let data): combined.append(data); combined.append(0x0A)
-            case .unauthorized: unauthorized = true
-            case .failed: break
+            case .unauthorized:
+                // Asking again would count a wrong login twice.
+                unauthorized = true
+                break groups
+            case .otherStatus, .failed:
+                if attempt == nil { break groups }
             }
         }
+        // Part of the answer without a login is not enough: the firmware may be in the refused part.
+        if unauthorized, attempt == nil { return .unauthorized }
         if let info = parseParams(combined) { return .info(info) }
         return unauthorized ? .unauthorized : .unavailable
-    }
-
-    private static func perform(_ request: URLRequest, _ attempt: LoginAttempt?, parse: (Data) -> VAPIXInfo?) async -> VAPIXResult {
-        switch await fetch(request, attempt) {
-        case .success(let data): return parse(data).map(VAPIXResult.info) ?? .unavailable
-        case .unauthorized: return .unauthorized
-        case .failed: return .unavailable
-        }
     }
 
     private enum FetchResult {
         case success(Data)
         case unauthorized
+        case otherStatus
         case failed
     }
 
@@ -121,7 +136,7 @@ enum VAPIXClient {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { return .failed }
             if http.statusCode == 401 || http.statusCode == 403 { return .unauthorized }
-            return http.statusCode == 200 ? .success(data) : .failed
+            return http.statusCode == 200 ? .success(data) : .otherStatus
         } catch let error as URLError where error.code == .userCancelledAuthentication || error.code == .userAuthenticationRequired {
             return .unauthorized
         } catch {

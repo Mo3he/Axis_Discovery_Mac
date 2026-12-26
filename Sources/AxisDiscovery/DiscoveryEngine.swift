@@ -145,13 +145,13 @@ final class DiscoveryEngine {
     }
 
     var lockedCount: Int {
-        devices.values.filter { $0.isAxis && [.needsLogin, .loginFailed].contains($0.authState) }.count
+        devices.values.filter { $0.isAxis && $0.isLocked }.count
     }
 
     /// Re-query devices after credentials change (all locked ones, or a specific device).
     func retryLogin(for ips: Set<String>? = nil) {
         let targets = ips ?? Set(devices.values
-            .filter { [.needsLogin, .loginFailed].contains($0.authState) }
+            .filter(\.isLocked)
             .map(\.ip))
         for ip in targets {
             policy.forget(ip)

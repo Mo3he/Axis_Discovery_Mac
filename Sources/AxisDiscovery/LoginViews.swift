@@ -22,7 +22,7 @@ struct DeviceLoginSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title).font(.headline)
-            Text("Used only to read device information (model, serial, firmware). Stored in your Keychain. Sent with Digest authentication, or with Basic over HTTPS to the certificate this device showed the first time.")
+            Text("Used to read device information (model, serial, firmware), and for the live stream if you turn that on in Settings. Stored in your Keychain. The app sends it with Digest authentication, or with Basic over HTTPS to the certificate this device showed the first time.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -77,7 +77,7 @@ struct LoginsView: View {
             if showsDoneButton {
                 Text("Logins").font(.headline)
             }
-            Text("Each login is tried in order on Axis devices that refuse anonymous access, until one works. These logins are only sent with Digest authentication; if a device needs more, right-click it and choose Set Login. The app remembers which login opened each device. Logins are stored in your Keychain and only used to read model, serial and firmware.")
+            Text("Each login is tried in order on Axis devices that refuse anonymous access, until one works. The app sends these logins only with Digest authentication; if a device needs more, right-click it and choose Set Login. The app remembers which login opened each device. Logins are stored in your Keychain and used to read model, serial and firmware, and for the live stream if you turn that on in Settings.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -115,10 +115,16 @@ struct LoginsView: View {
             }
 
             HStack {
-                TextField("Username", text: $newUsername)
-                    .frame(width: 120)
-                SecureField("Password", text: $newPassword)
-                    .onSubmit(add)
+                // Inside the Settings form, fields would otherwise show their label as text beside a bare, right-aligned value.
+                Group {
+                    TextField("Username", text: $newUsername, prompt: Text("Username"))
+                        .frame(maxWidth: 140)
+                    SecureField("Password", text: $newPassword, prompt: Text("Password"))
+                        .onSubmit(add)
+                }
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.leading)
                 Button("Add", action: add)
                     .disabled(newUsername.isEmpty)
             }

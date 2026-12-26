@@ -24,7 +24,7 @@ enum LoginPolicy {
     static let streamLoginKey = "streamLogin"
 
     /// The login passed to the video player, which may send it unencrypted. So only when the user turned that on,
-    /// and only one that belongs to this device: never a shared login that has not opened it before.
+    /// and only one that belongs to this device: never a shared login the device has not accepted.
     static func streamLogin(enabled: Bool, own: Credentials?, opened: Credentials?, isAxis: Bool) -> Credentials? {
         guard enabled else { return nil }
         if let own, !own.isEmpty { return own }

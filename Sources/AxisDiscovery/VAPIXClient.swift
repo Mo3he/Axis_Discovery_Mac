@@ -64,6 +64,35 @@ enum VAPIXClient {
         return sawUnauthorized ? .unauthorized : .unavailable
     }
 
+    /// What came of trying logins on a device.
+    struct LoginTrial {
+        var result: VAPIXResult
+        /// The login the device accepted.
+        var accepted: LoginAttempt?
+        /// Logins it was sent and refused.
+        var refused: [UUID] = []
+    }
+
+    /// Tries logins in order; stops at the first that works or when the device stops answering.
+    static func tryLogins(_ candidates: [(login: Credentials, isOwn: Bool)], on device: Device) async -> LoginTrial {
+        var trial = LoginTrial(result: .unauthorized)
+        for (login, isOwn) in candidates {
+            let attempt = LoginAttempt(login, isOwn: isOwn)
+            trial.result = await deviceInfo(for: device, attempt: attempt)
+            switch trial.result {
+            case .info:
+                // A login the device never asked for is not proven to work.
+                if attempt.sent { trial.accepted = attempt }
+                return trial
+            case .unauthorized:
+                if attempt.sent { trial.refused.append(login.id) }
+            case .unavailable:
+                return trial
+            }
+        }
+        return trial
+    }
+
     private static func baseURLs(for device: Device) -> [URL] {
         var urls: [URL] = []
         if let p = device.httpsPort { urls.append(URL(string: "https://\(device.ip):\(p)")!) }

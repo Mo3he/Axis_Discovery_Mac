@@ -12,6 +12,10 @@ final class DiscoveryEngine {
     @ObservationIgnored private var policy = ScanPolicy()
     @ObservationIgnored private var enriching: Set<String> = []
     @ObservationIgnored private var scanTask: Task<Void, Never>?
+    /// Devices whose saved login was looked for since the app started, the logins changed or the user pressed Refresh.
+    @ObservationIgnored private var loginChecked: Set<String> = []
+    /// Counts login changes, to notice one that happens while a device is being asked.
+    @ObservationIgnored private var loginChanges = 0
 
     var deviceList: [Device] { Array(devices.values) }
 
@@ -38,7 +42,11 @@ final class DiscoveryEngine {
         isScanning = true
         defer { isScanning = false }
         let scanStart = Date()
-        if forceEnrich { policy.forgetAll() }
+        if forceEnrich {
+            policy.forgetAll()
+            loginChecked.removeAll()
+            CredentialStore.forgetRefused()
+        }
         // Ask known devices for their details again when they are due.
         for ip in devices.keys { enrichIfNeeded(ip) }
 
@@ -56,7 +64,10 @@ final class DiscoveryEngine {
         while !enriching.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
 
         for (ip, device) in devices where device.lastSeen < scanStart {
-            if policy.missed(ip) { devices[ip] = nil }
+            if policy.missed(ip) {
+                devices[ip] = nil
+                loginChecked.remove(CredentialStore.deviceKey(for: device))
+            }
         }
         lastScan = .now
     }
@@ -90,6 +101,7 @@ final class DiscoveryEngine {
         // Only query things that look like Axis or that we know nothing about.
         guard device.isAxis || device.manufacturer.isEmpty else { return }
         enriching.insert(ip)
+        let changes = loginChanges
         Task {
             var result = await VAPIXClient.deviceInfo(for: device)
             var state: AuthState = .anonymous
@@ -99,6 +111,16 @@ final class DiscoveryEngine {
                 triedAsAxis = target.isAxis
                 (result, state) = await tryLogins(on: target)
             }
+            var fit: LoginFit?
+            if case .info(let info) = result, state == .anonymous {
+                var target = devices[ip] ?? device
+                target.apply(info)
+                let key = CredentialStore.deviceKey(for: target)
+                if target.isAxis, !loginChecked.contains(key) {
+                    fit = await findLogin(for: target)
+                    if fit != nil { loginChecked.insert(key) }
+                }
+            }
             enriching.remove(ip)
             switch result {
             case .info: policy.queried(ip, .answered)
@@ -106,7 +128,16 @@ final class DiscoveryEngine {
             case .unavailable:
                 policy.queried(ip, [.needsLogin, .loginFailed].contains(state) ? .locked : .failed)
             }
+            // Whatever was found belongs to the old logins: look again.
+            defer {
+                if changes != loginChanges {
+                    loginChecked.removeAll()
+                    policy.forget(ip)
+                    enrichIfNeeded(ip)
+                }
+            }
             guard var current = devices[ip] else { return }
+            if let fit { current.loginFit = fit } else if state != .anonymous { current.loginFit = .unknown }
             if case .info(let info) = result {
                 current.apply(info)
                 current.authState = state
@@ -119,40 +150,57 @@ final class DiscoveryEngine {
         }
     }
 
-    /// Tries each candidate login in order; stops at the first that works or when the device stops answering.
+    /// Tries the saved logins this device has not refused before.
     private func tryLogins(on device: Device) async -> (VAPIXResult, AuthState) {
-        let candidates = CredentialStore.candidates(for: device)
-        var sent = false
-        for (creds, isOwn) in candidates {
-            let attempt = LoginAttempt(creds, isOwn: isOwn)
-            let result = await VAPIXClient.deviceInfo(for: device, attempt: attempt)
-            sent = sent || attempt.sent
-            switch result {
-            case .info:
-                CredentialStore.rememberWorkingLogin(creds, for: device)
-                if isOwn, let pinned = attempt.pinned, pinned != creds.pinnedCertificate {
-                    CredentialStore.pinCertificate(pinned, for: device)
-                }
-                return (result, .authenticated)
-            case .unauthorized:
-                continue
-            case .unavailable:
-                return (result, .needsLogin)
+        let (trial, known) = await runLogins(on: device)
+        if trial.accepted != nil { return (trial.result, .authenticated) }
+        switch trial.result {
+        case .info: return (trial.result, .anonymous)
+        case .unavailable: return (trial.result, .needsLogin)
+        // Nothing sent means the user has to set a login for this device, not that one was wrong.
+        case .unauthorized: return (trial.result, known ? .loginFailed : .needsLogin)
+        }
+    }
+
+    /// Finds the saved login for a device that shows its details without one.
+    /// Returns nil when the device stopped answering, so that it is checked again later.
+    private func findLogin(for device: Device) async -> LoginFit? {
+        let (trial, known) = await runLogins(on: device)
+        if trial.accepted != nil { return .fits }
+        switch trial.result {
+        case .info: return .unknown
+        case .unavailable: return nil
+        case .unauthorized: return known ? .refused : .missing
+        }
+    }
+
+    /// Also tells whether the device refused a login, now or before.
+    private func runLogins(on device: Device) async -> (trial: VAPIXClient.LoginTrial, refused: Bool) {
+        let before = CredentialStore.refused(by: device)
+        let all = CredentialStore.candidates(for: device)
+        let trial = await VAPIXClient.tryLogins(all.filter { !before.contains($0.login.id.uuidString) }, on: device)
+        CredentialStore.rememberRefused(trial.refused, by: device)
+        if let accepted = trial.accepted {
+            // The serial number may be known only now.
+            var opened = device
+            if case .info(let info) = trial.result { opened.apply(info) }
+            CredentialStore.rememberWorkingLogin(accepted.credentials, for: opened)
+            if accepted.isOwn, let pinned = accepted.pinned, pinned != accepted.credentials.pinnedCertificate {
+                CredentialStore.pinCertificate(pinned, for: opened)
             }
         }
-        // Nothing sent means the user has to set a login for this device, not that one was wrong.
-        return (.unauthorized, sent ? .loginFailed : .needsLogin)
+        return (trial, !trial.refused.isEmpty || all.contains { before.contains($0.login.id.uuidString) })
     }
 
     var lockedCount: Int {
-        devices.values.filter { $0.isAxis && $0.isLocked }.count
+        devices.values.filter { $0.isAxis && $0.lacksLogin }.count
     }
 
-    /// Re-query devices after credentials change (all locked ones, or a specific device).
+    /// Re-query devices after credentials change: all that may use them, or specific devices.
     func retryLogin(for ips: Set<String>? = nil) {
-        let targets = ips ?? Set(devices.values
-            .filter(\.isLocked)
-            .map(\.ip))
+        loginChanges += 1
+        loginChecked.removeAll()
+        let targets = ips ?? Set(devices.values.filter { $0.isAxis || $0.isLocked }.map(\.ip))
         for ip in targets {
             policy.forget(ip)
             enrichIfNeeded(ip)

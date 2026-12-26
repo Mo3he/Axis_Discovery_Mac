@@ -41,6 +41,23 @@ final class OldFirmwareTests: XCTestCase {
         XCTAssertEqual(server.requests.count, 2)
     }
 
+    func testFirstLoginTheDeviceAcceptsIsFound() async throws {
+        let wrong = Credentials(username: "wrong", password: "made-up")
+        let server = try await FakeDevice(accepts: "root") { path, _ in path.contains("param.cgi") ? 401 : 404 }
+        let trial = await VAPIXClient.tryLogins([(wrong, false), (login, false)], on: server.device)
+        XCTAssertEqual(trial.accepted?.credentials, login)
+        XCTAssertEqual(trial.refused, [wrong.id])
+        XCTAssertEqual(server.requests.filter { $0.user == "wrong" }.count, 1)
+    }
+
+    func testALoginNobodyAskedForIsNoProof() async throws {
+        let server = try await FakeDevice { path, _ in path.contains("param.cgi") ? 200 : 404 }
+        let trial = await VAPIXClient.tryLogins([(login, false)], on: server.device)
+        XCTAssertNil(trial.accepted)
+        XCTAssertTrue(trial.refused.isEmpty)
+        XCTAssertFalse(server.requests.contains(where: \.hasLogin))
+    }
+
     func testUnreachableDeviceNeedsNoLogin() async throws {
         let server = try await FakeDevice { _, _ in 404 }
         let device = server.device
@@ -51,11 +68,12 @@ final class OldFirmwareTests: XCTestCase {
 }
 
 private final class FakeDevice: @unchecked Sendable {
-    struct Request { let path: String; let hasLogin: Bool }
+    struct Request { let path: String; let hasLogin: Bool; let user: String? }
 
     private let listener: NWListener
     private let queue = DispatchQueue(label: "fake-device")
     private let status: (String, Bool) -> Int
+    private let accepted: String?
     private var log: [Request] = []
 
     var requests: [Request] { queue.sync { log } }
@@ -67,7 +85,8 @@ private final class FakeDevice: @unchecked Sendable {
         return device
     }
 
-    init(status: @escaping (String, Bool) -> Int) async throws {
+    init(accepts accepted: String? = nil, status: @escaping (String, Bool) -> Int) async throws {
+        self.accepted = accepted
         self.status = status
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -90,8 +109,9 @@ private final class FakeDevice: @unchecked Sendable {
             }
             let path = String(text.split(separator: " ")[1])
             let hasLogin = text.contains("Authorization: Digest")
-            log.append(Request(path: path, hasLogin: hasLogin))
-            let code = status(path, hasLogin)
+            let user = text.components(separatedBy: "username=\"").dropFirst().first?.components(separatedBy: "\"").first
+            log.append(Request(path: path, hasLogin: hasLogin, user: user))
+            let code = accepted != nil && user == accepted ? 200 : status(path, hasLogin)
             let body = code != 200 ? "" : path.contains("root.Brand")
                 ? "root.Brand.Brand=AXIS\nroot.Brand.ProdNbr=M1054\n" : "root.Properties.Firmware.Version=6.50.5\n"
             let ask = code == 401 ? "WWW-Authenticate: Digest realm=\"FAKE\", nonce=\"1\", qop=\"auth\"\r\n" : ""

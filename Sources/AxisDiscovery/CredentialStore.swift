@@ -8,6 +8,7 @@ enum CredentialStore {
     private static let loginsAccount = "logins"
     private static let legacyDefaultAccount = "default"
     private static let rememberedKey = "rememberedLogins"
+    private static let refusedKey = "refusedLogins"
 
     static func deviceKey(for device: Device) -> String {
         "device:" + (device.serial.isEmpty ? device.ip : device.serial.uppercased())
@@ -85,8 +86,30 @@ enum CredentialStore {
         // Off: don't even read the Keychain.
         guard UserDefaults.standard.bool(forKey: LoginPolicy.streamLoginKey) else { return nil }
         // Not looked up by IP once the serial is known: another device may have had that address.
+        let refused = refused(by: device)
         let opened = remembered[deviceKey(for: device)].flatMap { id in logins.first { $0.id.uuidString == id } }
-        return LoginPolicy.streamLogin(enabled: true, own: deviceCredentials(for: device), opened: opened, isAxis: device.isAxis)
+        let own = deviceCredentials(for: device)
+        return LoginPolicy.streamLogin(enabled: true, own: own.flatMap { refused.contains($0.id.uuidString) ? nil : $0 },
+                                       opened: opened.flatMap { refused.contains($0.id.uuidString) ? nil : $0 }, isAxis: device.isAxis)
+    }
+
+    /// Logins a device refused (IDs only). They are not sent to it again until the user presses Refresh, also not
+    /// after a restart: every wrong login counts there. A changed login has a new ID.
+    static func refused(by device: Device) -> Set<String> {
+        Set(refusedLogins[deviceKey(for: device)] ?? [])
+    }
+
+    static func rememberRefused(_ ids: [UUID], by device: Device) {
+        guard !ids.isEmpty else { return }
+        var map = refusedLogins
+        map[deviceKey(for: device)] = Array(refused(by: device).union(ids.map(\.uuidString))).sorted()
+        UserDefaults.standard.set(map, forKey: refusedKey)
+    }
+
+    static func forgetRefused() { UserDefaults.standard.removeObject(forKey: refusedKey) }
+
+    private static var refusedLogins: [String: [String]] {
+        UserDefaults.standard.dictionary(forKey: refusedKey) as? [String: [String]] ?? [:]
     }
 
     private static var remembered: [String: String] {

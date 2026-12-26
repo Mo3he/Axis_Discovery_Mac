@@ -63,7 +63,7 @@ struct DeviceLoginSheet: View {
     }
 }
 
-/// Shared logins tried, in order, on every device that refuses anonymous access.
+/// Shared logins, tried in order on every Axis device.
 struct LoginsView: View {
     var showsDoneButton = true
     @Environment(DiscoveryEngine.self) private var engine
@@ -77,7 +77,7 @@ struct LoginsView: View {
             if showsDoneButton {
                 Text("Logins").font(.headline)
             }
-            Text("Each login is tried in order on Axis devices that refuse anonymous access, until one works. The app sends these logins only with Digest authentication; if a device needs more, right-click it and choose Set Login. The app remembers which login opened each device. Logins are stored in your Keychain and used to read model, serial and firmware, and for the live stream if you turn that on in Settings.")
+            Text("The logins are tried in order on each Axis device until one works. A wrong login counts as a failed attempt on the device and is not tried there again until you press Refresh. The app sends these logins only with Digest authentication; if a device needs more, right-click it and choose Set Login. Logins are stored in your Keychain and used to read model, serial and firmware, and for the live stream if you turn that on in Settings.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -135,7 +135,7 @@ struct LoginsView: View {
                     Label("\(locked) device\(locked == 1 ? "" : "s") still need\(locked == 1 ? "s" : "") a login", systemImage: "lock.fill")
                         .foregroundStyle(.secondary)
                 } else {
-                    Label("No devices need a login", systemImage: "lock.open")
+                    Label("No device is missing a login", systemImage: "lock.open")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()

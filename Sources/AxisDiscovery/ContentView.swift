@@ -71,7 +71,7 @@ struct ContentView: View {
             TableColumn("Firmware", value: \.firmware) { device in
                 FirmwareCell(device: device) { showingLogins = true }
             }
-            .width(min: 70, ideal: 90)
+            .width(min: 70, ideal: 110)
             .customizationID("firmware")
 
             TableColumn("Found via", value: \.sourceText) { device in
@@ -126,8 +126,8 @@ struct ContentView: View {
                 Label("Logins", systemImage: engine.lockedCount > 0 ? "key.fill" : "key")
             }
             .help(engine.lockedCount > 0
-                  ? "Logins: \(engine.lockedCount) devices need a login"
-                  : "Logins tried on devices that need one")
+                  ? "Logins: no login that works for \(engine.lockedCount) device\(engine.lockedCount == 1 ? "" : "s")"
+                  : "Logins tried on each Axis device")
 
             Toggle(isOn: $axisOnly) {
                 Label("Axis only", systemImage: "line.3.horizontal.decrease.circle")
@@ -306,12 +306,12 @@ private struct FirmwareCell: View {
         if !device.firmware.isEmpty {
             HStack(spacing: 4) {
                 Value(device.firmware, monospaced: true)
-                if device.authState == .authenticated {
+                if device.authState == .authenticated || device.loginFit == .fits {
                     Image(systemName: "lock.open")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .help("Read using stored login")
-                } else if device.isLocked {
+                        .help(device.authState == .authenticated ? "Read using stored login" : "A saved login fits this device")
+                } else if device.lacksLogin {
                     lockButton(titled: false)
                 }
             }
@@ -325,7 +325,7 @@ private struct FirmwareCell: View {
     /// Next to a firmware version read earlier there is only room for the symbol.
     @ViewBuilder
     private func lockButton(titled: Bool) -> some View {
-        let failed = device.authState == .loginFailed
+        let failed = device.authState == .loginFailed || device.loginFit == .refused
         let label = Label(failed ? "Login failed" : "Login required", systemImage: failed ? "lock.trianglebadge.exclamationmark" : "lock.fill")
             .font(.caption)
             .rowTint(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
@@ -333,9 +333,17 @@ private struct FirmwareCell: View {
             if titled { label } else { label.labelStyle(.iconOnly) }
         }
         .buttonStyle(.plain)
-        .help((titled ? "" : "This firmware version was read earlier and may be out of date. ") + (failed
-              ? "None of the saved logins worked. Click to manage logins, or right-click the device to set its own login."
-              : "This device only reveals its firmware after login. Click to add logins, or right-click the device and choose Set Login."))
+        .help(help(titled: titled, failed: failed))
+    }
+
+    private func help(titled: Bool, failed: Bool) -> String {
+        let outdated = device.isLocked && !titled ? "This firmware version was read earlier and may be out of date. " : ""
+        if failed {
+            return outdated + "None of the saved logins worked. Click to manage logins, or right-click the device to set its own login. Refresh tries them again."
+        }
+        return outdated + (device.isLocked
+            ? "This device only reveals its firmware after login. Click to add logins, or right-click the device and choose Set Login."
+            : "There is no login for this device yet. Click to add logins, or right-click the device and choose Set Login.")
     }
 }
 

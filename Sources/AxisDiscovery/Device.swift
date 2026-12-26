@@ -15,6 +15,16 @@ enum AuthState: Hashable {
     case unknown, anonymous, authenticated, needsLogin, loginFailed
 }
 
+/// Whether a saved login fits a device that shows its details without one.
+enum LoginFit: Hashable {
+    /// Not checked yet, or the device never asked for a login.
+    case unknown
+    case fits
+    /// No saved login that may be sent to it.
+    case missing
+    case refused
+}
+
 struct Device: Identifiable, Hashable {
     var id: String { ip }
 
@@ -30,9 +40,13 @@ struct Device: Identifiable, Hashable {
     var sources: Set<DiscoverySource> = []
     var lastSeen: Date = .now
     var authState: AuthState = .unknown
+    var loginFit: LoginFit = .unknown
 
     /// Refuses to show its details without a login that works.
     var isLocked: Bool { authState == .needsLogin || authState == .loginFailed }
+
+    /// Its details may be readable, but there is no login for the rest, such as the live stream.
+    var lacksLogin: Bool { isLocked || loginFit == .missing || loginFit == .refused }
 
     var isAxis: Bool {
         let haystack = "\(manufacturer) \(name) \(model)".lowercased()

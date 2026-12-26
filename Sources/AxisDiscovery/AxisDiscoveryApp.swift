@@ -122,7 +122,7 @@ struct SettingsView: View {
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
-                Text("Uses the login you set for the device, or the shared login that opened it. Otherwise, and when this is off, the player asks for the login itself.")
+                Text("Uses the login you set for the device, or the shared login that works on it. Otherwise, and when this is off, the player asks for the login itself.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

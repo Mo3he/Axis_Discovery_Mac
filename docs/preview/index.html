@@ -125,6 +125,12 @@
   .toast { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 40; max-width: 90%; background: rgba(30,30,30,.92); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.3); opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
   @media (max-width: 720px) { body { padding: 8px; } .search { width: 130px; } .title { display: none; } }
+  @media (max-width: 480px) {
+    .lights { display: none; }
+    .titlebar { gap: 2px; padding: 0 6px; }
+    .tb { min-width: 28px; padding: 0 4px; }
+    .search { flex: 1; width: auto; min-width: 0; margin-left: 4px; }
+  }
 </style>
 </head>
 <body>
@@ -134,6 +140,7 @@
     <div class="title">Axis Discovery</div>
     <button class="tb" id="refresh" title="Scan the network now (⌘R)" aria-label="Refresh"></button>
     <button class="tb" id="logins" aria-label="Logins"></button>
+    <button class="tb" id="export" title="Export the list to a spreadsheet" aria-label="Export"></button>
     <button class="tb on" id="axisOnly" aria-pressed="true" aria-label="Axis only"></button>
     <button class="tb" id="auto" aria-label="Auto-refresh"></button>
     <button class="tb" id="appearance" aria-label="Appearance"></button>
@@ -160,6 +167,7 @@
     refresh: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M16.2 3.5v3.3h-3.3"/></svg>',
     key: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="10" r="3.4"/><path d="M10.4 10H17M14.5 10v2.6M16.8 10v2"/></svg>',
     keyFill: '<svg viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="10" r="3.4"/><path fill="none" d="M10.4 10H17M14.5 10v2.6M16.8 10v2"/></svg>',
+    share: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8H5.5v9h9V8H13M10 12.5V2.8M7 5.5l3-3 3 3"/></svg>',
     filter: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="7.5"/><path d="M6 7.5h8M7.5 10h5M9 12.5h2"/></svg>',
     filterOn: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="currentColor"/><path d="M6 7.5h8M7.5 10h5M9 12.5h2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>',
     cycle: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 8.5A6 6 0 0 1 15 6.5M15.5 11.5A6 6 0 0 1 5 13.5"/><path d="M15.3 3.5v3.2h-3.2M4.7 16.5v-3.2h3.2"/></svg>',
@@ -213,6 +221,7 @@
     { id: "firmware", title: "Firmware", w: 120, key: function (x) { return x.firmware; } },
     { id: "source", title: "Found via", w: 0, key: function (x) { return x.sources.join(", "); } }
   ];
+  var SOURCES = ["Bonjour", "SSDP", "ONVIF", "VAPIX"];
   var AUTO = [[0, "Off"], [15, "Every 15 seconds"], [30, "Every 30 seconds"], [60, "Every minute"], [300, "Every 5 minutes"]];
   var APPEAR = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
 
@@ -251,12 +260,48 @@
   }
   function openIn(what, url) { toast("In the app, this opens " + url + " " + what + "."); }
 
+  /* ---------- export, as in CSVExport.swift ---------- */
+  function harmless(value, other) {
+    var out = "", start = true;
+    Array.from(value).forEach(function (ch, i) {
+      if (start && "=+-@\uFF1D\uFF0B\uFF0D\uFF20".indexOf(ch) >= 0) out += "'";
+      else if (i === 0 && "\t\r\n".indexOf(ch) >= 0) out += "'";
+      out += ch;
+      if (ch === other || ch === "\t") start = true;
+      else if (!/\s/.test(ch)) start = false;
+    });
+    return out;
+  }
+  function csv(rows) {
+    /* The app goes by the Mac's language; here it is the browser's. */
+    var sep = (1.5).toLocaleString(navigator.language).indexOf(",") >= 0 ? ";" : ",";
+    var other = sep === "," ? ";" : ",";
+    var lines = [["Name", "IP Address", "Model", "Type", "Serial", "MAC Address", "Firmware", "Found via"]].concat(rows.map(function (x) {
+      return [x.name, x.ip, x.model, x.type, x.serial, mac(x), x.firmware, x.sources.slice().sort(function (a, b) { return SOURCES.indexOf(a) - SOURCES.indexOf(b); }).join(", ")];
+    }));
+    return "\uFEFF" + lines.map(function (line) {
+      return line.map(function (v) { return '"' + harmless(v, other).replace(/"/g, '""') + '"'; }).join(sep) + "\r\n";
+    }).join("");
+  }
+  function exportList() {
+    var rows = visible();
+    if (!rows.length) return;
+    var now = new Date(), two = function (n) { return (n < 10 ? "0" : "") + n; };
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv(rows)], { type: "text/csv;charset=utf-8" }));
+    a.download = "Axis Discovery " + now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) + ".csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    toast("Saved " + rows.length + " sample device" + (rows.length === 1 ? "" : "s") + " as a CSV file");
+  }
+
   /* ---------- toolbar ---------- */
   function renderToolbar() {
     var locked = lockedCount();
     $("refresh").innerHTML = ICON.refresh; $("refresh").disabled = state.scanning;
     $("logins").innerHTML = locked ? ICON.keyFill : ICON.key;
     $("logins").title = locked ? "Logins: " + locked + " devices need a login" : "Logins tried on each Axis device";
+    $("export").innerHTML = ICON.share; $("export").disabled = !visible().length;
     $("axisOnly").innerHTML = state.axisOnly ? ICON.filterOn : ICON.filter;
     $("axisOnly").classList.toggle("on", state.axisOnly);
     $("axisOnly").setAttribute("aria-pressed", String(state.axisOnly));
@@ -438,6 +483,7 @@
   });
   $("axisOnly").addEventListener("click", function () { state.axisOnly = !state.axisOnly; render(); });
   $("refresh").addEventListener("click", scan);
+  $("export").addEventListener("click", exportList);
   $("logins").addEventListener("click", function () { loginsSheet(); });
   $("search").addEventListener("input", function () { state.search = this.value; $("searchBox").classList.toggle("has", !!this.value); render(); });
   $("clear").addEventListener("click", function (e) { e.preventDefault(); $("search").value = ""; state.search = ""; $("searchBox").classList.remove("has"); render(); });

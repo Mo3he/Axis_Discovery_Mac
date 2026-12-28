@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(DiscoveryEngine.self) private var engine
     @Environment(UpdateChecker.self) private var updates
+    @Environment(ExportedDevices.self) private var exported
     @AppStorage(UpdateCheck.automaticKey) private var checkForUpdates = true
     @AppStorage("appearance") private var appearance: AppAppearance = .system
     @AppStorage("autoRefresh") private var autoRefresh: AutoRefresh = .s30
@@ -103,6 +104,7 @@ struct ContentView: View {
         }
         .toolbar { toolbar }
         .navigationTitle("Axis Discovery")
+        .onChange(of: rows, initial: true) { _, new in exported.rows = new }
         .sheet(item: $loginRequest) { DeviceLoginSheet(request: $0).environment(engine) }
         .sheet(isPresented: $showingLogins) { LoginsView().environment(engine) }
         .task(id: autoRefresh) { await refreshLoop() }
@@ -134,6 +136,14 @@ struct ContentView: View {
             .help(engine.lockedCount > 0
                   ? "Logins: no login that works for \(engine.lockedCount) device\(engine.lockedCount == 1 ? "" : "s")"
                   : "Logins tried on each Axis device")
+
+            Button {
+                ExportPanel.run(exported.rows)
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+            }
+            .help("Export the list to a spreadsheet")
+            .disabled(exported.rows.isEmpty)
 
             Toggle(isOn: $axisOnly) {
                 Label("Axis only", systemImage: "line.3.horizontal.decrease.circle")

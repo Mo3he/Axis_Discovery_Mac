@@ -62,18 +62,23 @@ struct AxisDiscoveryApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var engine = DiscoveryEngine()
     @State private var updates = UpdateChecker()
+    @State private var exported = ExportedDevices()
 
     var body: some Scene {
         Window("Axis Discovery", id: "main") {
             ContentView()
                 .environment(engine)
                 .environment(updates)
+                .environment(exported)
                 .frame(minWidth: 760, minHeight: 360)
         }
         .defaultSize(width: 1100, height: 560)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { Task { await updates.checkFromMenu() } }
+            }
+            CommandGroup(replacing: .importExport) {
+                ExportButton(exported: exported)
             }
             CommandGroup(replacing: .newItem) {
                 Button("Refresh") { Task { await engine.scan(forceEnrich: true) } }
